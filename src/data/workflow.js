@@ -1,85 +1,86 @@
-import { db } from './db.js'
-import { getIncident, recordChange } from './cirsStore.js'
+import { Category, Comment, Incident } from '../models/index.js'
+import { transact, nextId, guard } from './db.js'
+import { findIncident, getIncident, recordChange, assertMutable, categoryView } from './cirsStore.js'
 import { check, isFinal } from '../utils/validation.js'
 
-// Additive migration: existing Lab5/Lab6 records remain untouched.
-db.exec(`CREATE TABLE IF NOT EXISTS comments (
-  id INTEGER PRIMARY KEY,
-  incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-  author_id INTEGER NOT NULL,
-  text TEXT NOT NULL,
-  is_internal INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
-)`)
-
-const commentView = row => ({
-  id: row.id,
-  incidentId: row.incident_id,
-  authorId: row.author_id,
-  text: row.text,
-  isInternal: row.is_internal === 1,
-  createdAt: row.created_at
-})
-
-export function listComments (incidentId, includeInternal) {
-  return db.prepare(`SELECT * FROM comments WHERE incident_id = ?
-    ${includeInternal ? '' : 'AND is_internal = 0'} ORDER BY id`).all(incidentId).map(commentView)
+const commentView = row => ({ id: row.id, incidentId: row.incidentId, authorId: row.authorId, text: row.text, isInternal: row.isInternal, createdAt: row.createdAt })
+export async function listComments (incidentId, includeInternal) {
+  const filter = { incidentId }
+  if (!includeInternal) filter.isInternal = false
+  return (await Comment.find(filter).sort({ id: 1 }).lean()).map(commentView)
 }
 
-export function addComment (incidentId, authorId, content, isInternal) {
-  const now = new Date().toISOString()
-  const result = db.prepare('INSERT INTO comments (incident_id, author_id, text, is_internal, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(incidentId, authorId, content, isInternal ? 1 : 0, now)
-  // Note contents deliberately never enter the public incident history.
-  return commentView(db.prepare('SELECT * FROM comments WHERE id = ?').get(result.lastInsertRowid))
+async function writeComment (incidentId, authorId, content, isInternal, session) {
+  const comment = { id: await nextId('comments', session), incidentId, authorId, text: content, isInternal, createdAt: new Date().toISOString() }
+  await Comment.create([comment], { session })
+  return commentView(comment)
 }
 
-export const setPriority = db.transaction((incident, priority, actorId) => {
-  if (incident.priority === priority) return incident
-  db.prepare('UPDATE incidents SET priority = ?, updated_at = ? WHERE id = ?')
-    .run(priority, new Date().toISOString(), incident.id)
-  recordChange(incident.id, 'PRIORITY_CHANGED', incident.priority, priority, actorId)
-  return getIncident(incident.id)
-})
-
-const transitions = {
-  REPORTED: ['REJECTED'],
-  ASSIGNED: ['IN_PROGRESS', 'REJECTED'],
-  IN_PROGRESS: ['RESOLVED', 'REJECTED'],
-  RESOLVED: ['CLOSED'],
-  CLOSED: [],
-  REJECTED: []
+export async function addComment (incidentId, authorId, content, isInternal) {
+  return transact(async session => {
+    await guard('incidents', session)
+    assertMutable(await findIncident(incidentId, session))
+    return writeComment(incidentId, authorId, content, isInternal, session)
+  })
 }
 
+export async function setPriority (previous, priority, actorId) {
+  return transact(async session => {
+    await guard('incidents', session)
+    const incident = await findIncident(previous.id, session)
+    assertMutable(incident)
+    if (incident.priority === priority) return incident
+    await Incident.updateOne({ id: incident.id }, { $set: { priority, updatedAt: new Date().toISOString() } }, { session, runValidators: true })
+    await recordChange(incident.id, 'PRIORITY_CHANGED', incident.priority, priority, actorId, session)
+    return getIncident(incident.id, session)
+  })
+}
+
+const transitions = { REPORTED: ['REJECTED'], ASSIGNED: ['IN_PROGRESS', 'REJECTED'], IN_PROGRESS: ['RESOLVED', 'REJECTED'], RESOLVED: ['CLOSED'], CLOSED: [], REJECTED: [] }
 export function validateTransition (incident, status) {
   check(!isFinal(incident.status), 409, 'FINAL_INCIDENT', 'Closed and Rejected incidents are read-only')
   check(transitions[incident.status].includes(status), 409, 'INVALID_TRANSITION', 'This status transition is not allowed')
   if (status === 'IN_PROGRESS') check(incident.assignedAnalystId !== null, 409, 'ASSIGNEE_REQUIRED', 'Assign an analyst before starting work')
 }
 
-export const setStatus = db.transaction((incident, status, reason, actorId) => {
-  validateTransition(incident, status)
-  db.prepare('UPDATE incidents SET status = ?, updated_at = ? WHERE id = ?')
-    .run(status, new Date().toISOString(), incident.id)
-  if (status === 'RESOLVED' || status === 'REJECTED') addComment(incident.id, actorId, reason, false)
-  recordChange(incident.id, 'STATUS_CHANGED', incident.status, status, actorId)
-  return getIncident(incident.id)
-})
+export async function setStatus (previous, status, reason, actorId) {
+  return transact(async session => {
+    await guard('incidents', session)
+    const incident = await findIncident(previous.id, session)
+    validateTransition(incident, status)
+    await Incident.updateOne({ id: incident.id }, { $set: { status, updatedAt: new Date().toISOString() } }, { session, runValidators: true })
+    if (status === 'RESOLVED' || status === 'REJECTED') await writeComment(incident.id, actorId, reason, false, session)
+    await recordChange(incident.id, 'STATUS_CHANGED', incident.status, status, actorId, session)
+    return getIncident(incident.id, session)
+  })
+}
 
-const categoryView = row => ({ id: row.id, name: row.name, active: row.active === 1 })
-export const categoryById = categoryId => {
-  const row = db.prepare('SELECT * FROM categories WHERE id = ?').get(categoryId)
+export async function categoryById (categoryId) {
+  const row = await Category.findOne({ id: categoryId }).lean()
   check(row, 404, 'CATEGORY_NOT_FOUND', 'Category not found')
   return categoryView(row)
 }
-export const categoryNameExists = (name, excludedId = -1) => Boolean(db.prepare('SELECT 1 FROM categories WHERE lower(name) = lower(?) AND id <> ?').get(name, excludedId))
-export function createCategory (name) {
-  const result = db.prepare('INSERT INTO categories (name, active) VALUES (?, 1)').run(name)
-  return categoryById(Number(result.lastInsertRowid))
+export async function categoryNameExists (name, excludedId = -1, session) {
+  const rows = await Category.find({ id: { $ne: excludedId } }).session(session || null).lean()
+  return rows.some(category => category.name.toLowerCase() === name.toLowerCase())
 }
-export function updateCategory (category, values) {
-  const name = values.name === undefined ? category.name : values.name
-  const active = values.active === undefined ? category.active : values.active
-  db.prepare('UPDATE categories SET name = ?, active = ? WHERE id = ?').run(name, active ? 1 : 0, category.id)
-  return categoryById(category.id)
+export async function createCategory (name) {
+  return transact(async session => {
+    await guard('categories', session)
+    check(!await categoryNameExists(name, -1, session), 409, 'DUPLICATE_CATEGORY', 'Category name already exists')
+    const category = { id: await nextId('categories', session), name, active: true }
+    await Category.create([category], { session })
+    return categoryView(category)
+  })
+}
+export async function updateCategory (previous, values) {
+  return transact(async session => {
+    await guard('categories', session)
+    const current = await Category.findOne({ id: previous.id }).session(session).lean()
+    check(current, 404, 'CATEGORY_NOT_FOUND', 'Category not found')
+    if (values.name !== undefined) check(!await categoryNameExists(values.name, current.id, session), 409, 'DUPLICATE_CATEGORY', 'Category name already exists')
+    const changes = values.name === undefined ? values : { ...values, nameKey: values.name.trim().toLowerCase() }
+    const category = await Category.findOneAndUpdate({ id: current.id }, { $set: changes }, { session, returnDocument: 'after', runValidators: true }).lean()
+    return categoryView(category)
+  })
 }

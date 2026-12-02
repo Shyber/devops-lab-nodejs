@@ -1,14 +1,11 @@
-import { beforeEach, it, expect } from 'vitest'
+import { beforeEach, it, expect, vi } from 'vitest'
 import request from 'supertest'
 import app from '../src/app.js'
-import { db, resetStore } from '../src/data/cirsStore.js'
-import { resetAccounts } from '../src/security/auth.js'
+import { Incident, History, Analyst } from '../src/models/index.js'
 
 const password = process.env.CIRS_DEMO_PASSWORD || 'CampusDemo2026!'
 let user, other, analyst, admin
 beforeEach(async () => {
-  resetStore()
-  resetAccounts()
   const login = async email => (await request(app).post('/api/auth/login').send({ email, password }).expect(200)).body.token
   ;[user, other, analyst, admin] = await Promise.all([
     login('campus.user@example.test'), login('other.user@example.test'),
@@ -51,15 +48,15 @@ it('refuses privileged lists and actions for campus users', async () => {
   await request(app).post('/api/analysts').set('Authorization', auth(analyst)).send({ name: 'No Rights', email: 'norights@example.test' }).expect(403)
 })
 it('rolls back incident creation when the audit write fails', async () => {
-  const before = db.prepare('SELECT COUNT(*) AS n FROM incidents').get().n
-  db.exec("CREATE TEMP TRIGGER fail_creation BEFORE INSERT ON incident_history BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END")
+  const before = await Incident.countDocuments()
+  const fail = vi.spyOn(History, 'create').mockRejectedValueOnce(new Error('audit unavailable'))
   try {
     await request(app).post('/api/incidents').set('Authorization', auth(user)).send(valid).expect(500)
-    expect(db.prepare('SELECT COUNT(*) AS n FROM incidents').get().n).toBe(before)
-  } finally { db.exec('DROP TRIGGER fail_creation') }
+    expect(await Incident.countDocuments()).toBe(before)
+  } finally { fail.mockRestore() }
 })
 it('requires a real active analyst account for assignment and provisions directory entries safely', async () => {
-  db.prepare("INSERT INTO analysts (id,name,email,role,active) VALUES (700,'Orphan entry','orphan@example.test','ANALYST',1)").run()
+  await Analyst.create({ id: 700, name: 'Orphan entry', email: 'orphan@example.test', role: 'ANALYST', active: true })
   await request(app).post('/api/assignments').set('Authorization', auth(analyst)).send({ incidentId: 1, analystId: 700 }).expect(400)
   const directory = (await request(app).post('/api/analysts').set('Authorization', auth(admin)).send({ name: 'Provisioned Analyst', email: 'provisioned@example.test' }).expect(201)).body
   const account = (await request(app).get(`/api/users/${directory.id}`).set('Authorization', auth(admin)).expect(200)).body
