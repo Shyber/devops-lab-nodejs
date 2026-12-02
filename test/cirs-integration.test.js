@@ -1,9 +1,7 @@
-import { beforeEach, it, expect } from 'vitest'
+import { it, expect } from 'vitest'
 import request from './helpers/request.js'
 import app from '../src/app.js'
-import { resetStore } from '../src/data/cirsStore.js'
 
-beforeEach(resetStore)
 it('shares analysts, incidents, assignments and computed metrics', async () => {
   const before = (await request(app).get('/api/metrics').expect(200)).body
   const analyst = (await request(app).post('/api/analysts').send({ name: 'Integration Analyst', email: 'integration@example.test' }).expect(201)).body
