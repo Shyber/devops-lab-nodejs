@@ -4,6 +4,8 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { errorHandler } from './utils/errorHandler.js'
 import { requireAuth } from './security/auth.js'
+import { asyncHandler } from './utils/asyncHandler.js'
+import * as setup from './controllers/setupController.js'
 
 const app = express()
 app.disable('x-powered-by')
@@ -14,9 +16,11 @@ app.use((req, res, next) => {
   }
   next()
 })
-app.get('/', (_req, res) => res.json({ ok: true, message: 'CIRS Lab5 teaching API' }))
+app.get('/', (_req, res) => res.json({ ok: true, message: 'Cyber Incident Reporting System API' }))
 app.get('/health', (_req, res) => res.status(200).send('OK'))
 app.use('/app', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')))
+app.get('/api/setup/status', asyncHandler(setup.status))
+app.post('/api/setup', asyncHandler(setup.create))
 app.use('/api', (req, res, next) => {
   if (req.path === '/auth/login' && req.method === 'POST') return next()
   return requireAuth(req, res, next)
