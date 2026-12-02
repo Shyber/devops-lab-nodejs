@@ -5,7 +5,7 @@ This local application implements the campus incident-reporting project describe
 ## Architecture
 
 - `src/app.js` assembles the Express API, authenticates protected `/api` requests, mounts the static frontend at `/app`, and returns structured errors.
-- `src/data/db.js` opens an embedded SQLite database with foreign-key enforcement. The default path is `data/cirs.db`; `DB_PATH` selects another database. Database files and the generated authentication secret remain under the git-ignored data directory.
+- `src/data/db.js` opens an embedded SQLite database with foreign-key enforcement. Client mode uses `data/client.sqlite`; explicit `CIRS_MODE=demo` uses `data/cirs.db`. `DB_PATH` selects another database. Database files and the generated authentication secret remain under the git-ignored data directory.
 - `src/data/cirsStore.js` provides transactional incident data access. An assignment updates an existing incident; it does not create a second report. History entries and their associated updates are committed together.
 - `src/security/auth.js` manages accounts, password hashes, signed sessions and role checks. `src/security/access.js` checks access to individual reports.
 - `public/` contains the browser interface, with frontend JavaScript separate from backend modules. It stores the JWT in memory rather than browser persistence. Refreshing the page requires login again.
@@ -23,7 +23,9 @@ npm start
 
 Open `http://127.0.0.1:3000/app/`. The server binds to loopback for the local demonstration. `PORT` changes the port, and `DB_PATH` changes the SQLite file. `npm run dev` starts the server with Node's watch mode. On PowerShell use `npm.cmd` if the `.ps1` launcher is restricted.
 
-The first launch initialises the schema and fictional sample records. Saved records survive a restart. To deliberately replace the local demo data, accounts and sessions:
+The default first launch initialises the schema and standard reporting categories, with no sample accounts or incidents. The one-time local setup creates the first administrator; this endpoint closes as soon as any account exists. Add team accounts through Accounts. Saved records survive a restart. Analyst sign-in counts use distinct valid sessions rather than simulated presence records.
+
+For a separate test environment, use `npm run start:demo`. To deliberately replace that environment's sample data, accounts and sessions, explicitly set `CIRS_MODE=demo` and a test `DB_PATH`, then run:
 
 ```text
 npm run db:reset

@@ -2,47 +2,68 @@ name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main", "lab7/**"]
   pull_request:
-    branches: [ "main" ]
+    branches: ["main", "lab7/**"]
 
 jobs:
-  build-and-test:
+  lint-and-unit:
+    name: Scoped checks ? lint and isolated unit tests
     runs-on: ubuntu-latest
-
+    outputs:
+      complete: ${{ steps.stage.outputs.complete }}
     steps:
-      # 1) Checkout source
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      # 2) Setup Node with caching for npm
-      - name: Setup Node
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
-
-      # 3) Install dependencies
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run JavaScript exercises and modules
+      - name: Identify integration stage
+        id: stage
+        shell: bash
         run: |
-          npm run practice
-          npm run modules
+          if test -f src/controllers/metricsController.js; then
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "complete=false" >> "$GITHUB_OUTPUT"
+            echo "Intermediate lot: global application verification remains pending."
+          fi
+      - run: npm ci
+      - run: npm run practice
+      - run: npm run modules
+      - run: npm run lint
+      - name: Unit tests without MongoDB
+        run: npm run test:unit
 
-      # 4) Lint
-      - name: Lint
-        run: npm run lint
-
-      # 5) Test with coverage
-      - name: Test (with coverage)
+  delivery-checks:
+    name: Global delivery gate ? integration and coverage
+    needs: lint-and-unit
+    if: needs.lint-and-unit.outputs.complete == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Refuse incomplete delivery to main
+        shell: bash
+        run: |
+          for file in src/controllers/metricsController.js src/controllers/incidentController.js src/controllers/workflowController.js src/controllers/authController.js src/models/index.js src/data/seed.js test/mongo-models.test.js; do
+            if ! test -f "$file"; then
+              echo "::error::Lab 7 assembly incomplete: missing $file. Integrate all four lots before targeting main."
+              exit 1
+            fi
+          done
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Full tests with transaction-capable temporary MongoDB and coverage
         run: npm test -- --coverage
-
-      # 6) Upload coverage folder as an artifact
-      - name: Upload coverage artifact
+        env:
+          MONGOMS_DOWNLOAD_DIR: ${{ runner.temp }}/mongodb-binaries
+      - name: Preserve coverage report
         uses: actions/upload-artifact@v6
         if: always()
         with:
           name: coverage-report
           path: coverage
+          if-no-files-found: ignore

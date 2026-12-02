@@ -1,7 +1,7 @@
 /* eslint-env browser */
 const root = document.querySelector('#root')
 const notice = document.querySelector('#notice')
-const state = { token: null, user: null, page: 'reports', incidentId: null, categories: [] }
+const state = { token: null, user: null, page: 'reports', incidentId: null, categories: [], chartDays: 7 }
 const statuses = ['REPORTED', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'REJECTED']
 const priorities = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']
 const it = () => ['ANALYST', 'ADMIN'].includes(state.user?.role)
@@ -88,6 +88,67 @@ function heading (title, subtitle, action) {
 function card (title, ...content) { return el('section', { className: 'card' }, title ? el('h2', {}, title) : null, ...content) }
 function logo () { return el('div', { className: 'logo' }, el('span', { className: 'logo-mark', 'aria-hidden': 'true' }, 'C'), 'CIRS') }
 
+function icon (name) {
+  const paths = {
+    dashboard: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M3 14h7v7H3z', 'M14 14h7v7h-7z'],
+    directory: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8', 'M22 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'],
+    reports: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M8 13h8', 'M8 17h5'],
+    create: ['M12 5v14', 'M5 12h14'],
+    users: ['M12 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6', 'M5 21v-2a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v2', 'M18 2v6', 'M15 5h6'],
+    categories: ['M3 3h7v7H3z', 'M14 3h7v7h-7z', 'M3 14h7v7H3z', 'M14 17.5h7', 'M17.5 14v7']
+  }
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'nav-icon' })) svg.setAttribute(key, value)
+  for (const d of paths[name] || paths.reports) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    path.setAttribute('d', d)
+    svg.append(path)
+  }
+  return svg
+}
+
+function analytics (records, period, changePeriod) {
+  const start = new Date()
+  start.setHours(0, 0, 0, 0)
+  const days = Array.from({ length: period }, (_, index) => {
+    const day = new Date(start)
+    day.setDate(day.getDate() - period + index + 1)
+    const next = new Date(day)
+    next.setDate(next.getDate() + 1)
+    return { day, count: records.filter(record => new Date(record.createdAt) >= day && new Date(record.createdAt) < next).length }
+  })
+  const total = days.reduce((sum, day) => sum + day.count, 0)
+  const max = Math.ceil(Math.max(2, ...days.map(day => day.count)) / 2) * 2
+  const bars = el('div', { className: `activity-bars ${period === 30 ? 'month' : ''}`, role: 'img', 'aria-label': `Report activity in the last ${period} days: ${total} reports` }, ...days.map(({ day, count }) => {
+    const fullDate = day.toLocaleDateString([], { month: 'short', day: 'numeric' })
+    return el('div', { className: 'activity-column', title: `${fullDate}: ${count} report${count === 1 ? '' : 's'}` },
+      el('div', { className: 'activity-track' }, el('div', { className: `activity-bar${count ? '' : ' zero'}`, style: `height:${count ? Math.max(8, count / max * 100) : 2}%` }, el('span', { className: 'bar-value' }, count))),
+      el('span', { className: 'bar-label' }, period === 7 ? day.toLocaleDateString([], { weekday: 'short' }) : day.getDate()))
+  }))
+  const trend = el('section', { className: 'card analytics-card trend-card' },
+    el('div', { className: 'chart-heading' }, el('div', {}, el('h2', {}, 'Report activity'), el('p', {}, `Last ${period} days · matching incidents`)),
+      el('div', { className: 'period-switch', 'aria-label': 'Activity period' }, ...[7, 30].map(value => {
+        const control = button(`${value}d`, () => changePeriod(value), period === value ? 'selected' : '')
+        control.setAttribute('aria-pressed', String(period === value))
+        return control
+      }))),
+    el('div', { className: 'chart-summary' }, el('strong', {}, total), el('span', {}, total === 1 ? 'report received' : 'reports received')),
+    el('div', { className: 'bar-chart' }, el('div', { className: 'chart-scale', 'aria-hidden': 'true' }, el('span', {}, max), el('span', {}, Math.round(max / 2)), el('span', {}, '0')), bars))
+  const colours = ['#d8f58a', '#b98be5', '#64716a', '#edb887']
+  const counts = priorities.map((priority, index) => ({ priority, colour: colours[index], count: records.filter(record => record.priority === priority).length })).filter(part => part.count)
+  let position = 0
+  const segments = counts.map(part => {
+    const from = position
+    position += part.count / records.length * 100
+    return `${part.colour} ${from}% ${position}%`
+  })
+  const donut = el('div', { className: 'priority-donut', style: `background:${segments.length ? 'conic-gradient(' + segments.join(',') + ')' : '#303332'}`, role: 'img', 'aria-label': priorities.map(priority => `${priority}: ${records.filter(record => record.priority === priority).length}`).join(', ') },
+    el('div', { className: 'donut-centre' }, el('strong', {}, records.length), el('span', {}, 'incidents')))
+  const breakdown = el('section', { className: 'card analytics-card breakdown-card' }, el('div', { className: 'chart-heading' }, el('div', {}, el('h2', {}, 'Priority breakdown'), el('p', {}, 'Across matching reports'))), donut,
+    el('div', { className: 'chart-legend' }, ...(counts.length ? counts : [{ priority: 'No reports', colour: '#64716a', count: 0 }]).map(part => el('div', {}, el('span', { className: 'legend-dot', style: `background:${part.colour}` }), friendly(part.priority), el('strong', {}, records.length ? Math.round(part.count / records.length * 100) + '%' : '0')))))
+  return el('div', { className: 'analytics-grid' }, trend, breakdown)
+}
+
 function renderLogin () {
   root.replaceChildren()
   const email = input('email', { type: 'email', required: true, autocomplete: 'username', placeholder: 'you@example.test' })
@@ -103,9 +164,37 @@ function renderLogin () {
   })
   root.append(el('main', { className: 'login' },
     el('section', { className: 'login-brand' }, logo(), el('h1', {}, 'A clear path from report to response.'), el('p', {}, 'Report a campus security concern. Help the IT team understand, prioritise and resolve it.'), el('div', { className: 'brand-line' }, 'REPORT  /  TRIAGE  /  FOLLOW UP')),
-    el('section', { className: 'login-panel' }, el('div', { className: 'login-form' }, el('div', { className: 'section-label' }, 'Campus incident reporting'), el('h2', {}, 'Welcome back'), el('p', { className: 'muted' }, 'Sign in to your account to continue.'), form,
-      el('div', { className: 'demo-box' }, el('small', {}, 'Fictional demonstration accounts. Select a role to fill its email; use the password from the setup guide.'), el('div', { className: 'demo-list' }, ...[['Campus user', 'campus.user@example.test'], ['Analyst', 'maya.chen@example.test'], ['Administrator', 'admin@example.test']].map(([label, address]) => button(label, () => { email.value = address; password.focus() }, 'secondary')))),
-      el('p', { className: 'muted', style: 'font-size:12px;margin-top:24px' }, 'For this local demonstration, use fictional information only. Never include passwords or recovery codes in a report.')))))
+    el('section', { className: 'login-panel' }, el('div', { className: 'login-form' }, el('div', { className: 'section-label' }, 'Campus incident reporting'), el('h2', {}, 'Welcome back'), el('p', { className: 'muted' }, 'Sign in to your account to continue.'), form))))
+}
+
+function renderSetup () {
+  const name = input('name', { required: true, minLength: 2, maxLength: 100, autocomplete: 'name' })
+  const email = input('email', { type: 'email', required: true, autocomplete: 'username' })
+  const password = input('password', { type: 'password', required: true, minLength: 12, autocomplete: 'new-password' })
+  const confirmation = input('confirmation', { type: 'password', required: true, minLength: 12, autocomplete: 'new-password' })
+  const error = formError()
+  const form = el('form', { className: 'fields' }, field('Full name', name), field('Email address', email), field('Password', password, 'At least 12 characters; up to 72 UTF-8 bytes.'), field('Confirm password', confirmation), error, el('button', { type: 'submit' }, 'Create administrator'))
+  bindForm(form, error, async data => {
+    if (data.get('password') !== data.get('confirmation')) throw new Error('The passwords do not match.')
+    await api('/api/setup', { method: 'POST', body: { name: data.get('name').trim(), email: data.get('email').trim(), password: data.get('password') } })
+    form.reset()
+    renderLogin()
+    message('Your administrator account is ready. Sign in to set up your team.')
+  })
+  root.replaceChildren(el('main', { className: 'login' },
+    el('section', { className: 'login-brand' }, logo(), el('h1', {}, 'Your workspace starts here.'), el('p', {}, 'Create your administrator account, add your team and start managing security reports.'), el('div', { className: 'brand-line' }, 'REPORT  /  TRIAGE  /  FOLLOW UP')),
+    el('section', { className: 'login-panel' }, el('div', { className: 'login-form' }, el('div', { className: 'section-label' }, 'First-time setup'), el('h2', {}, 'Set up CIRS'), el('p', { className: 'muted' }, 'This account manages your team and reporting categories.'), form))))
+}
+
+async function renderEntry () {
+  root.replaceChildren(el('p', { className: 'loading' }, 'Loading…'))
+  try {
+    const setup = await api('/api/setup/status')
+    if (setup.required) return renderSetup()
+    renderLogin()
+  } catch (err) {
+    root.replaceChildren(heading('Unable to connect', err.message), button('Try again', renderEntry))
+  }
 }
 async function go (page, incidentId = null) {
   state.page = page
@@ -124,8 +213,13 @@ async function render () {
     renderLogin()
     message('You have signed out.')
   }, 'subtle')
-  root.replaceChildren(el('div', { className: 'app-shell' }, el('aside', { className: 'sidebar' }, logo(), el('nav', { className: 'nav', 'aria-label': 'Main navigation' }, ...tabs.map(([key, title]) => button(title, () => go(key), state.page === key ? 'active' : ''))), el('div', { className: 'sidebar-bottom' }, 'CAMPUS SECURITY\n', el('br'), 'Fictional local demonstration', el('br'), 'Your reports. A coordinated response.')),
-    el('div', { className: 'workspace' }, el('header', { className: 'topbar' }, el('small', {}, 'Cyber Incident Reporting System'), el('div', { className: 'profile' }, el('div', { className: 'profile-avatar', 'aria-hidden': 'true' }, state.user.name.slice(0, 1).toUpperCase()), el('div', {}, el('div', { className: 'profile-name' }, state.user.name), el('div', { className: 'profile-role' }, state.user.role)), signout)), content)))
+  root.replaceChildren(el('div', { className: 'app-shell' }, el('aside', { className: 'sidebar' }, logo(), el('div', { className: 'nav-section' }, 'WORKSPACE', el('nav', { className: 'nav', 'aria-label': 'Main navigation' }, ...tabs.map(([key, title]) => {
+    const item = button('', () => go(key), state.page === key ? 'active' : '')
+    item.append(icon(key), el('span', {}, title))
+    if (state.page === key) item.setAttribute('aria-current', 'page')
+    return item
+  }))), el('div', { className: 'sidebar-bottom' }, el('span', { className: 'workspace-indicator' }), el('strong', {}, 'Campus workspace'), el('p', {}, 'Your reports.\nA coordinated response.'))),
+  el('div', { className: 'workspace' }, el('header', { className: 'topbar' }, el('small', {}, 'Cyber Incident Reporting System'), el('div', { className: 'profile' }, el('div', { className: 'profile-avatar', 'aria-hidden': 'true' }, state.user.name.slice(0, 1).toUpperCase()), el('div', {}, el('div', { className: 'profile-name' }, state.user.name), el('div', { className: 'profile-role' }, state.user.role)), signout)), content)))
   try {
     state.categories = await api('/api/categories')
     const pages = { reports: renderReports, dashboard: renderReports, create: renderCreate, detail: renderDetail, directory: renderDirectory, users: renderUsers, categories: renderCategories }
@@ -137,18 +231,28 @@ async function render () {
 async function renderReports (content) {
   const staff = it()
   const listRoot = el('div')
+  const chartRoot = el('div')
+  const closedNumber = el('div', { className: 'number' }, '—')
+  let currentRecords = []
+  const updateCharts = () => {
+    if (staff) chartRoot.replaceChildren(analytics(currentRecords, state.chartDays, value => { state.chartDays = value; updateCharts() }))
+  }
   const refresh = async filters => {
     listRoot.replaceChildren(el('p', { className: 'loading' }, 'Loading reports…'))
     try {
       const query = new URLSearchParams(filters || {})
       const data = await api(staff ? `/api/incidents${query.size ? '?' + query : ''}` : '/api/incidents/my')
+      currentRecords = data
       listRoot.replaceChildren(reportTable(data))
+      closedNumber.textContent = data.filter(final).length
+      updateCharts()
     } catch (err) { listRoot.replaceChildren(el('p', { className: 'form-error', role: 'alert' }, err.message)) }
   }
   content.replaceChildren(heading(staff ? 'Incident dashboard' : 'My reports', staff ? 'Review incoming reports and coordinate the next action.' : 'Follow the progress of the incidents you have reported.', staff ? button('Refresh', () => render(), 'secondary') : button('+ Report an incident', () => go('create'))))
   if (staff) {
     const metrics = await api('/api/metrics')
-    content.append(el('div', { className: 'stats' }, ...[[metrics.activeIncidents, 'Active incidents', 'Reports awaiting closure'], [metrics.criticalAlerts, 'Critical alerts', 'Open reports with critical priority'], [metrics.onlineAnalysts, 'Demo online analysts', 'Fictional demonstration presence']].map(([number, title, note]) => el('div', { className: 'card stat' }, el('small', {}, title), el('div', { className: 'number' }, number), el('p', {}, note)))))
+    content.append(el('div', { className: 'stats' }, ...[[metrics.activeIncidents, 'Active incidents', 'Awaiting closure'], [metrics.criticalAlerts, 'Critical alerts', 'High attention required'], [metrics.onlineAnalysts, 'Analysts signed in', 'With a valid session']].map(([number, title, note]) => el('div', { className: 'card stat' }, el('small', {}, title), el('div', { className: 'stat-main' }, el('div', { className: 'number' }, number)), el('p', {}, note))), el('div', { className: 'card stat' }, el('small', {}, 'Finalised reports'), el('div', { className: 'stat-main' }, closedNumber), el('p', {}, 'Closed or rejected · matching list'))))
+    content.append(chartRoot)
     const filter = el('form', { className: 'filters' }, field('Status', select('status', statuses, '', 'All statuses')), field('Priority', select('priority', priorities, '', 'All priorities')), field('Category', select('categoryId', state.categories.map(c => [c.id, c.name]), '', 'All categories')), el('button', { type: 'submit' }, 'Apply filters'), button('Clear', () => { filter.reset(); refresh() }, 'secondary'))
     filter.addEventListener('submit', event => { event.preventDefault(); refresh(Object.fromEntries([...new FormData(filter)].filter(([, v]) => v))) })
     content.append(filter)
@@ -183,7 +287,7 @@ function incidentForm (incident = null) {
 }
 async function renderCreate (content) {
   if (state.user.role !== 'USER') throw new Error('Only campus users can create incident reports.')
-  content.replaceChildren(heading('Report an incident', 'Provide enough context to help the IT team understand your concern.'), el('div', { className: 'two-col' }, card(null, incidentForm()), card('What to include', el('p', {}, 'Describe the suspicious activity, the approximate time and any affected service.'), el('p', {}, 'Use fictional information for this demonstration. Avoid passwords, recovery codes or sensitive personal information.'), el('div', { className: 'info' }, 'The server sets your report reference, reporter, date, initial status and priority.'))))
+  content.replaceChildren(heading('Report an incident', 'Provide enough context to help the IT team understand your concern.'), el('div', { className: 'two-col' }, card(null, incidentForm()), card('What to include', el('p', {}, 'Describe the suspicious activity, the approximate time and any affected service.'), el('p', {}, 'Avoid passwords, recovery codes or sensitive personal information.'), el('div', { className: 'info' }, 'The server sets your report reference, reporter, date, initial status and priority.'))))
 }
 async function renderDetail (content) {
   const incident = await api(`/api/incidents/${state.incidentId}`)
@@ -269,7 +373,7 @@ async function renderUsers (content) {
   if (state.user.role !== 'ADMIN') throw new Error('Account management requires an administrator.')
   const users = await api('/api/users')
   const error = formError()
-  const create = el('form', { className: 'fields compact-form' }, el('h3', {}, 'Create an account'), el('div', { className: 'three-col' }, field('Name', input('name', { required: true, minLength: 2, maxLength: 100 })), field('Email', input('email', { type: 'email', required: true })), field('Role', select('role', ['USER', 'ANALYST', 'ADMIN'], 'USER'))), field('Initial password', input('password', { type: 'password', required: true, minLength: 10, autocomplete: 'new-password' }), 'Give the account owner this initial password separately.'), error, el('button', { type: 'submit' }, 'Create account'))
+  const create = el('form', { className: 'fields compact-form' }, el('h3', {}, 'Create an account'), el('div', { className: 'three-col' }, field('Name', input('name', { required: true, minLength: 2, maxLength: 100 })), field('Email', input('email', { type: 'email', required: true })), field('Role', select('role', ['USER', 'ANALYST', 'ADMIN'], 'USER'))), field('Initial password', input('password', { type: 'password', required: true, minLength: 12, autocomplete: 'new-password' }), 'Give the account owner this initial password separately.'), error, el('button', { type: 'submit' }, 'Create account'))
   bindForm(create, error, async data => { await api('/api/users', { method: 'POST', body: Object.fromEntries(data) }); message('Account created.'); await render() })
   const rows = users.map(user => {
     const err = formError()
@@ -299,4 +403,4 @@ async function renderCategories (content) {
   content.replaceChildren(heading('Categories', 'Keep reporting options relevant. Deactivation preserves existing incident links.'), el('div', { className: 'stack' }, card(null, create), card('Existing categories', el('div', { className: 'admin-list' }, ...rows))))
 }
 
-renderLogin()
+renderEntry()
