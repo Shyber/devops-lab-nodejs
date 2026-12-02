@@ -1,10 +1,10 @@
-import { beforeEach, describe, it, expect } from 'vitest'
+import { Incident } from '../src/models/index.js'
+import { describe, it, expect } from 'vitest'
 import request from './helpers/request.js'
 import app from '../src/app.js'
-import { resetStore, getIncident } from '../src/data/cirsStore.js'
-import { snapshot, run, count } from './helpers/db.js'
+import { getIncident } from '../src/data/cirsStore.js'
+import { snapshot, count } from './helpers/db.js'
 
-beforeEach(resetStore)
 const valid = { title: '  Suspicious training message  ', description: '  A fictional email asks for a password in a classroom exercise.  ', categoryId: 1 }
 
 describe('Incidents API - SCRUM-12, SCRUM-13 and SCRUM-26', () => {
@@ -13,7 +13,7 @@ describe('Incidents API - SCRUM-12, SCRUM-13 and SCRUM-26', () => {
     expect(response.body.map(item => item.id)).toEqual([6, 5, 4, 3, 2, 1])
   })
   it('uses ID as a stable tie breaker for equal timestamps', async () => {
-    run('UPDATE incidents SET created_at = (SELECT created_at FROM incidents WHERE id = 2) WHERE id = 1')
+    await Incident.updateOne({ id: 1 }, { createdAt: (await Incident.findOne({ id: 2 }).lean()).createdAt })
     const response = await request(app).get('/api/incidents')
     expect(response.body.findIndex(item => item.id === 2)).toBeLessThan(response.body.findIndex(item => item.id === 1))
   })
@@ -62,15 +62,15 @@ describe('Incidents API - SCRUM-12, SCRUM-13 and SCRUM-26', () => {
     { ...valid, status: 'CLOSED' }, { ...valid, priority: 'CRITICAL' },
     { ...valid, reporterId: 99 }, { ...valid, assignedAnalystId: 1 }
   ])('rejects invalid creation without a partial record: %j', async body => {
-    const before = snapshot()
+    const before = await snapshot()
     await request(app).post('/api/incidents').send(body).expect(400)
-    expect(snapshot()).toBe(before)
+    expect(await snapshot()).toBe(before)
   })
   it('rejects missing and inactive categories', async () => {
-    const before = snapshot()
+    const before = await snapshot()
     await request(app).post('/api/incidents').send({ ...valid, categoryId: 99999 }).expect(404)
     await request(app).post('/api/incidents').send({ ...valid, categoryId: 6 }).expect(400)
-    expect(snapshot()).toBe(before)
+    expect(await snapshot()).toBe(before)
   })
 })
 
@@ -90,10 +90,10 @@ describe('Incidents API - Lab6 update and delete (SCRUM-12)', () => {
     expect(response.body).toMatchObject({ description, categoryId: 2, status: 'ASSIGNED', priority: 'HIGH', assignedAnalystId: 1 })
   })
   it('returns the incident unchanged and adds no history when nothing differs', async () => {
-    const before = snapshot()
+    const before = await snapshot()
     const response = await request(app).put('/api/incidents/1').send({ title: 'Suspicious campus email' }).expect(200)
     expect(response.body.history).toEqual([])
-    expect(snapshot()).toBe(before)
+    expect(await snapshot()).toBe(before)
   })
   it.each([
     [1, {}, 400], [1, { title: 'tiny' }, 400], [1, { description: 'D'.repeat(19) }, 400],
@@ -102,21 +102,21 @@ describe('Incidents API - Lab6 update and delete (SCRUM-12)', () => {
     [1, { assignedAnalystId: 2 }, 400], [4, { title: 'Edit a closed incident' }, 409],
     [5, { title: 'Edit a rejected incident' }, 409], [99999, { title: 'Missing incident' }, 404], ['abc', { title: 'Bad identifier' }, 400]
   ])('PUT /api/incidents/%s with %j returns %i', async (incidentId, body, code) => {
-    const before = snapshot()
+    const before = await snapshot()
     await request(app).put(`/api/incidents/${incidentId}`).send(body).expect(code)
-    if (code !== 200) expect(snapshot()).toBe(before)
+    if (code !== 200) expect(await snapshot()).toBe(before)
   })
   it('deletes an unassigned reported incident with its history', async () => {
     const created = (await request(app).post('/api/incidents').send(valid).expect(201)).body
     await request(app).delete(`/api/incidents/${created.id}`).expect(204)
     await request(app).get(`/api/incidents/${created.id}`).expect(404)
-    expect(count('incident_history')).toBe(0)
-    expect(getIncident(created.id)).toBeUndefined()
+    expect(await count('incident_history')).toBe(0)
+    expect((await getIncident(created.id))).toBeUndefined()
   })
   it.each([[2, 409], [3, 409], [4, 409], [5, 409], [6, 409], [99999, 404], [0, 400]])('DELETE /api/incidents/%s returns %i and keeps the data', async (incidentId, code) => {
-    const before = snapshot()
+    const before = await snapshot()
     const response = await request(app).delete(`/api/incidents/${incidentId}`).expect(code)
     if (code === 409) expect(response.body.code).toBe('INCIDENT_LOCKED')
-    expect(snapshot()).toBe(before)
+    expect(await snapshot()).toBe(before)
   })
 })

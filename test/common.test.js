@@ -1,10 +1,8 @@
-import { beforeEach, it, expect } from 'vitest'
+import { it, expect } from 'vitest'
 import request from './helpers/request.js'
 import app from '../src/app.js'
-import { resetStore } from '../src/data/cirsStore.js'
-beforeEach(resetStore)
 it('serves the teaching API and only active report categories', async () => {
-  expect((await request(app).get('/')).body).toEqual({ ok: true, message: 'CIRS Lab5 teaching API' })
+  expect((await request(app).get('/')).body).toEqual({ ok: true, message: 'Cyber Incident Reporting System API' })
   const categories = (await request(app).get('/api/categories').expect(200)).body
   expect(categories).toHaveLength(5)
   expect(categories.every(item => item.active)).toBe(true)
