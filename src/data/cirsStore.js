@@ -1,202 +1,217 @@
-// CIRS data access on top of SQLite. Routes call these functions instead of
-// touching SQL directly. All example data is fictional.
-import { db } from './db.js'
-import { check, id } from '../utils/validation.js'
+import { Account, Analyst, Category, Incident, Comment, History, Session, Counter } from '../models/index.js'
+import { transact, nextId, guard } from './db.js'
+import { check, id, isFinal } from '../utils/validation.js'
+import { demoMode } from '../config.js'
 
-export { db }
 export const demoReporter = { id: 100, name: 'Demo Campus User', role: 'USER' }
 export const demoOperator = { id: 1, name: 'Maya Chen', role: 'ANALYST' }
+const categoryNames = ['Phishing', 'Suspicious Link', 'Compromised Account', 'Malware', 'Other']
 
-// ---------- Row mapping ----------
-
-const toAnalyst = row => row && { id: row.id, name: row.name, email: row.email, role: row.role, active: row.active === 1 }
-const toCategory = row => row && { id: row.id, name: row.name, active: row.active === 1 }
-const toHistory = row => ({
-  action: row.action,
-  actorId: row.actor_id,
-  oldValue: JSON.parse(row.old_value),
-  newValue: JSON.parse(row.new_value),
-  at: row.at
-})
-const historyOf = incidentId => db
-  .prepare('SELECT * FROM incident_history WHERE incident_id = ? ORDER BY id')
-  .all(incidentId).map(toHistory)
-const toIncident = row => row && {
-  id: row.id,
-  title: row.title,
-  description: row.description,
-  categoryId: row.category_id,
-  reporterId: row.reporter_id,
-  status: row.status,
-  priority: row.priority,
-  assignedAnalystId: row.assigned_analyst_id,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
-  history: historyOf(row.id)
+export async function seedDomain (session) {
+  for (const [index, name] of categoryNames.entries()) await Category.create([{ id: index + 1, name, active: true }], { session })
+  await Category.create([{ id: 6, name: 'Retired training category', active: false }], { session })
+  for (const [analystId, name, email, active] of [[1, 'Maya Chen', 'maya.chen@example.test', true], [2, 'Leo Martin', 'leo.martin@example.test', true], [3, 'Nora Silva', 'nora.silva@example.test', false]]) {
+    await Analyst.updateOne({ id: analystId }, { $setOnInsert: { id: analystId, name, email, role: 'ANALYST', active } }, { upsert: true, session, runValidators: true })
+  }
+  if (await Incident.countDocuments({}).session(session) === 0) {
+    const examples = [
+      ['Suspicious campus email', 1, 'REPORTED', 'MEDIUM', null],
+      ['Unexpected account access', 3, 'ASSIGNED', 'HIGH', 1],
+      ['Malware warning in training VM', 4, 'IN_PROGRESS', 'CRITICAL', 2],
+      ['Closed classroom demonstration', 5, 'CLOSED', 'LOW', 1],
+      ['Rejected duplicate training report', 2, 'REJECTED', 'MEDIUM', null],
+      ['Resolved training device incident', 4, 'RESOLVED', 'CRITICAL', 1]
+    ]
+    for (const [index, [title, categoryId, status, priority, assignedAnalystId]] of examples.entries()) {
+      const at = `2026-11-01T10:0${index}:00.000Z`
+      await Incident.create([{ id: index + 1, title, description: 'Fictional incident used for the local CIRS demonstration.', categoryId, reporterId: 100, status, priority, assignedAnalystId, createdAt: at, updatedAt: at }], { session })
+    }
+  }
+  for (const [namespace, maximum] of [['categories', 6], ['incidents', 6], ['accounts', 3]]) {
+    await Counter.updateOne({ _id: namespace }, { $max: { seq: maximum } }, { upsert: true, session })
+  }
 }
 
-// ---------- Fixtures ----------
-
-function seed () {
-  const analysts = [
-    [1, 'Maya Chen', 'maya.chen@example.test', 1],
-    [2, 'Leo Martin', 'leo.martin@example.test', 1],
-    [3, 'Nora Silva', 'nora.silva@example.test', 0]
-  ]
-  const insertAnalyst = db.prepare("INSERT INTO analysts (id, name, email, role, active) VALUES (?, ?, ?, 'ANALYST', ?)")
-  analysts.forEach(row => insertAnalyst.run(...row))
-
-  // Fictional presence records for SCRUM-14, not measured login sessions.
-  const insertPresence = db.prepare('INSERT INTO analyst_presence (analyst_id, online) VALUES (?, ?)')
-  ;[[1, 1], [2, 0], [3, 1]].forEach(row => insertPresence.run(...row))
-
-  const insertCategory = db.prepare('INSERT INTO categories (id, name, active) VALUES (?, ?, ?)')
-  ;['Phishing', 'Suspicious Link', 'Compromised Account', 'Malware', 'Other']
-    .forEach((name, index) => insertCategory.run(index + 1, name, 1))
-  insertCategory.run(6, 'Retired training category', 0)
-
-  const examples = [
-    ['Suspicious campus email', 1, 'REPORTED', 'MEDIUM', null],
-    ['Unexpected account access', 3, 'ASSIGNED', 'HIGH', 1],
-    ['Malware warning in training VM', 4, 'IN_PROGRESS', 'CRITICAL', 2],
-    ['Closed classroom demonstration', 5, 'CLOSED', 'LOW', 1],
-    ['Rejected duplicate training report', 2, 'REJECTED', 'MEDIUM', null],
-    ['Resolved training device incident', 4, 'RESOLVED', 'CRITICAL', 1]
-  ]
-  const insertIncident = db.prepare(`INSERT INTO incidents
-    (id, title, description, category_id, reporter_id, status, priority, assigned_analyst_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-  examples.forEach(([title, categoryId, status, priority, analystId], index) => {
-    const at = `2026-11-01T10:0${index}:00.000Z`
-    // Seed snapshots do not claim a recorded investigation history.
-    insertIncident.run(index + 1, title, 'Fictional incident used for the local CIRS demonstration.',
-      categoryId, demoReporter.id, status, priority, analystId, at, at)
+/** Explicit fixture reset; the clean client installation cannot call this. */
+export async function resetStore () {
+  check(demoMode, 403, 'DEMO_ONLY', 'Fixture reset requires CIRS_MODE=demo')
+  return transact(async session => {
+    await guard('accounts', session)
+    await guard('categories', session)
+    await guard('incidents', session)
+    for (const model of [Comment, History, Incident, Analyst, Category]) await model.deleteMany({}).session(session)
+    await Counter.deleteMany({ _id: { $in: ['categories', 'incidents', 'comments', 'history'] } }).session(session)
+    await seedDomain(session)
   })
 }
 
-/** Deletes every record and restores the demonstration fixtures. */
-export const resetStore = db.transaction(() => {
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'comments'").get()) db.exec('DELETE FROM comments')
-  db.exec(`DELETE FROM incident_history; DELETE FROM incidents; DELETE FROM analyst_presence;
-    DELETE FROM analysts; DELETE FROM categories;`)
-  seed()
-})
+export async function ensureSeeded () {
+  return transact(async session => {
+    await guard('accounts', session)
+    await guard('categories', session)
+    await guard('incidents', session)
+    if (await Category.countDocuments({}).session(session)) return
+    if (demoMode) return seedDomain(session)
+    for (const name of categoryNames) await Category.create([{ id: await nextId('categories', session), name, active: true }], { session })
+  })
+}
+export const analystView = row => row ? ({ id: row.id, name: row.name, email: row.email, role: row.role, active: row.active }) : undefined
+export const categoryView = row => row ? ({ id: row.id, name: row.name, active: row.active }) : undefined
+const historyView = row => ({ action: row.action, actorId: row.actorId, oldValue: row.oldValue, newValue: row.newValue, at: row.at })
 
-/** Seeds an empty database (first start); keeps existing data otherwise. */
-export function ensureSeeded () {
-  if (db.prepare('SELECT COUNT(*) AS n FROM categories').get().n === 0) resetStore()
+export async function incidentView (row, session) {
+  if (!row) return undefined
+  const history = await History.find({ incidentId: row.id }).sort({ id: 1 }).session(session || null).lean()
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    categoryId: row.categoryId,
+    reporterId: row.reporterId,
+    status: row.status,
+    priority: row.priority,
+    assignedAnalystId: row.assignedAnalystId ?? null,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    history: history.map(historyView)
+  }
 }
 
-// ---------- Analysts ----------
+export async function listAnalysts (active) {
+  const rows = await Analyst.find(active === 'all' ? {} : { active: Boolean(active) }).sort({ id: 1 }).lean()
+  return rows.map(analystView)
+}
+export const getAnalyst = async analystId => analystView(await Analyst.findOne({ id: analystId }).lean())
+export const emailExists = async email => Boolean(await Analyst.exists({ email }))
 
-export function listAnalysts (active) {
-  if (active === 'all') return db.prepare('SELECT * FROM analysts ORDER BY id').all().map(toAnalyst)
-  return db.prepare('SELECT * FROM analysts WHERE active = ? ORDER BY id').all(active ? 1 : 0).map(toAnalyst)
+export async function createAnalyst ({ name, email, active }) {
+  return transact(async session => {
+    await guard('accounts', session)
+    const analystId = await nextId('accounts', session)
+    const [row] = await Analyst.create([{ id: analystId, name, email, active: Boolean(active), role: 'ANALYST' }], { session })
+    return analystView(row)
+  })
 }
 
-export const getAnalyst = analystId => toAnalyst(db.prepare('SELECT * FROM analysts WHERE id = ?').get(analystId))
+export const listActiveCategories = async () => (await Category.find({}).activeOnly().sort({ id: 1 }).lean()).map(categoryView)
+export const listCategories = async () => (await Category.find({}).sort({ id: 1 }).lean()).map(categoryView)
+export const getCategory = async categoryId => categoryView(await Category.findOne({ id: categoryId }).lean())
 
-export const emailExists = email => Boolean(db.prepare('SELECT 1 FROM analysts WHERE email = ?').get(email))
-
-export function createAnalyst ({ name, email, active }) {
-  const { lastInsertRowid } = db
-    .prepare("INSERT INTO analysts (name, email, role, active) VALUES (?, ?, 'ANALYST', ?)")
-    .run(name, email, active ? 1 : 0)
-  return getAnalyst(Number(lastInsertRowid))
+export async function requireActiveCategory (categoryId, session) {
+  const category = await Category.findOne({ id: categoryId }).session(session || null).lean()
+  check(category, 404, 'CATEGORY_NOT_FOUND', 'Category not found')
+  check(category.active, 400, 'INACTIVE_CATEGORY', 'Choose an active category')
+  return category
 }
 
-// ---------- Categories ----------
-
-export const listActiveCategories = () => db.prepare('SELECT * FROM categories WHERE active = 1 ORDER BY id').all().map(toCategory)
-export const getCategory = categoryId => toCategory(db.prepare('SELECT * FROM categories WHERE id = ?').get(categoryId))
-
-// ---------- Incidents ----------
-
-/** Lists incidents newest first; every given filter is combined with AND. */
-export function listIncidents ({ status, priority, categoryId, category } = {}) {
-  const where = []
-  const params = []
-  if (status !== undefined) { where.push('i.status = ?'); params.push(status) }
-  if (priority !== undefined) { where.push('i.priority = ?'); params.push(priority) }
-  if (categoryId !== undefined) { where.push('i.category_id = ?'); params.push(categoryId) }
-  if (category !== undefined) { where.push('c.name = ?'); params.push(category) }
-  const sql = `SELECT i.* FROM incidents i JOIN categories c ON c.id = i.category_id
-    ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY i.created_at DESC, i.id DESC`
-  return db.prepare(sql).all(...params).map(toIncident)
+export async function listIncidents ({ status, priority, categoryId, category, reporterId } = {}) {
+  const filter = {}
+  if (status !== undefined) filter.status = status
+  if (priority !== undefined) filter.priority = priority
+  if (categoryId !== undefined) filter.categoryId = categoryId
+  if (reporterId !== undefined) filter.reporterId = reporterId
+  if (category !== undefined) {
+    const matched = await Category.findOne({ name: category }).lean()
+    if (!matched) return []
+    filter.categoryId = matched.id
+  }
+  const records = await Incident.find(filter).sort({ createdAt: -1, id: -1 }).lean()
+  return Promise.all(records.map(row => incidentView(row)))
 }
 
-export const getIncident = incidentId => toIncident(db.prepare('SELECT * FROM incidents WHERE id = ?').get(incidentId))
-
-/** Validates the ID, then returns the incident or throws a 404. */
-export function findIncident (value) {
-  const incident = getIncident(id(value))
+export const getIncident = async (incidentId, session) => incidentView(await Incident.findOne({ id: incidentId }).session(session || null).lean(), session)
+export async function findIncident (value, session) {
+  const incident = await getIncident(id(value), session)
   check(incident, 404, 'INCIDENT_NOT_FOUND', 'Incident not found')
   return incident
 }
 
-export function recordChange (incidentId, action, oldValue, newValue, actorId = demoOperator.id) {
-  db.prepare('INSERT INTO incident_history (incident_id, action, actor_id, old_value, new_value, at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(incidentId, action, actorId, JSON.stringify(oldValue), JSON.stringify(newValue), new Date().toISOString())
+export function assertMutable (incident) {
+  check(!isFinal(incident.status), 409, 'FINAL_INCIDENT', 'Closed and Rejected incidents are read-only')
 }
 
-export const createIncident = db.transaction(({ title, description, categoryId }, reporterId = demoReporter.id) => {
-  const now = new Date().toISOString()
-  const { lastInsertRowid } = db.prepare(`INSERT INTO incidents
-    (title, description, category_id, reporter_id, status, priority, assigned_analyst_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, 'REPORTED', 'MEDIUM', NULL, ?, ?)`)
-    .run(title, description, categoryId, reporterId, now, now)
-  const incidentId = Number(lastInsertRowid)
-  recordChange(incidentId, 'CREATED', null, 'REPORTED', reporterId)
-  return getIncident(incidentId)
-})
-
-/** Assigns an analyst; a first assignment also moves REPORTED to ASSIGNED. */
-export const assignIncident = db.transaction((incident, analystId, actorId = demoOperator.id) => {
-  if (incident.assignedAnalystId === analystId) return incident
-  recordChange(incident.id, 'ASSIGNED', incident.assignedAnalystId, analystId, actorId)
-  let status = incident.status
-  if (status === 'REPORTED') {
-    recordChange(incident.id, 'STATUS_CHANGED', 'REPORTED', 'ASSIGNED', actorId)
-    status = 'ASSIGNED'
+export async function recordChange (incidentId, action, oldValue, newValue, actorId, session) {
+  check(Number.isSafeInteger(actorId), 400, 'INVALID_ACTOR', 'An authenticated actor is required')
+  const write = async currentSession => {
+    const historyId = await nextId('history', currentSession)
+    await History.create([{ id: historyId, incidentId, action, actorId, oldValue, newValue, at: new Date().toISOString() }], { session: currentSession })
   }
-  db.prepare('UPDATE incidents SET assigned_analyst_id = ?, status = ?, updated_at = ? WHERE id = ?')
-    .run(analystId, status, new Date().toISOString(), incident.id)
-  return getIncident(incident.id)
-})
-
-const editableColumns = { title: 'title', description: 'description', categoryId: 'category_id' }
-
-/** Updates the reported content; records one UPDATED entry with the changed fields only. */
-export const updateIncident = db.transaction((incident, changes, actorId = demoReporter.id) => {
-  const changed = Object.keys(changes).filter(key => incident[key] !== changes[key])
-  if (changed.length === 0) return incident
-  const oldValue = Object.fromEntries(changed.map(key => [key, incident[key]]))
-  const newValue = Object.fromEntries(changed.map(key => [key, changes[key]]))
-  const assignments = changed.map(key => `${editableColumns[key]} = @${key}`).join(', ')
-  db.prepare(`UPDATE incidents SET ${assignments}, updated_at = @now WHERE id = @id`)
-    .run({ ...newValue, now: new Date().toISOString(), id: incident.id })
-  recordChange(incident.id, 'UPDATED', oldValue, newValue, actorId)
-  return getIncident(incident.id)
-})
-
-/** Deletes an incident and its history (ON DELETE CASCADE). */
-export const deleteIncident = incidentId => db.prepare('DELETE FROM incidents WHERE id = ?').run(incidentId).changes === 1
-
-export const listAssignedIncidents = () => db
-  .prepare('SELECT * FROM incidents WHERE assigned_analyst_id IS NOT NULL ORDER BY id')
-  .all().map(toIncident)
-
-// ---------- Metrics ----------
-
-export function metricCounts () {
-  const open = "status NOT IN ('CLOSED', 'REJECTED')"
-  return {
-    activeIncidents: db.prepare(`SELECT COUNT(*) AS n FROM incidents WHERE ${open}`).get().n,
-    criticalAlerts: db.prepare(`SELECT COUNT(*) AS n FROM incidents WHERE ${open} AND priority = 'CRITICAL'`).get().n,
-    onlineAnalysts: db.prepare(`SELECT COUNT(*) AS n FROM analysts a JOIN analyst_presence p ON p.analyst_id = a.id
-      WHERE a.active = 1 AND a.role = 'ANALYST' AND p.online = 1`).get().n
-  }
+  if (session) return write(session)
+  return transact(write)
 }
 
-ensureSeeded()
+export async function createIncident ({ title, description, categoryId }, reporterId) {
+  return transact(async session => {
+    await guard('categories', session)
+    await guard('incidents', session)
+    await requireActiveCategory(categoryId, session)
+    check(Number.isSafeInteger(reporterId), 400, 'INVALID_ACTOR', 'An authenticated reporter is required')
+    const incidentId = await nextId('incidents', session)
+    const now = new Date().toISOString()
+    await Incident.create([{ id: incidentId, title, description, categoryId, reporterId, status: 'REPORTED', priority: 'MEDIUM', assignedAnalystId: null, createdAt: now, updatedAt: now }], { session })
+    await recordChange(incidentId, 'CREATED', null, 'REPORTED', reporterId, session)
+    return getIncident(incidentId, session)
+  })
+}
+
+export async function assignIncident (previous, analystId, actorId, includeOutcome = false) {
+  return transact(async session => {
+    await guard('accounts', session)
+    await guard('incidents', session)
+    const incident = await findIncident(previous.id, session)
+    assertMutable(incident)
+    const analyst = await Analyst.findOne({ id: analystId }).session(session).lean()
+    check(analyst, 404, 'ANALYST_NOT_FOUND', 'Analyst not found')
+    const account = await Account.findOne({ id: analystId }).session(session).lean()
+    check(analyst.active && analyst.role === 'ANALYST' && account?.active && account.role === 'ANALYST' && account.email.toLowerCase() === analyst.email.toLowerCase(),
+      400, 'INVALID_ANALYST', 'Choose an active ANALYST account')
+    if (incident.assignedAnalystId === analystId) return includeOutcome ? { incident, firstAssignment: false } : incident
+    await recordChange(incident.id, 'ASSIGNED', incident.assignedAnalystId, analystId, actorId, session)
+    const status = incident.status === 'REPORTED' ? 'ASSIGNED' : incident.status
+    if (status !== incident.status) await recordChange(incident.id, 'STATUS_CHANGED', incident.status, status, actorId, session)
+    await Incident.updateOne({ id: incident.id }, { $set: { assignedAnalystId: analystId, status, updatedAt: new Date().toISOString() } }, { session, runValidators: true })
+    const updated = await getIncident(incident.id, session)
+    return includeOutcome ? { incident: updated, firstAssignment: incident.assignedAnalystId === null } : updated
+  })
+}
+
+export async function updateIncident (previous, changes, actorId) {
+  return transact(async session => {
+    await guard('categories', session)
+    await guard('incidents', session)
+    const incident = await findIncident(previous.id, session)
+    assertMutable(incident)
+    if (changes.categoryId !== undefined) await requireActiveCategory(changes.categoryId, session)
+    const changed = Object.keys(changes).filter(key => incident[key] !== changes[key])
+    if (!changed.length) return incident
+    const oldValue = Object.fromEntries(changed.map(key => [key, incident[key]]))
+    const newValue = Object.fromEntries(changed.map(key => [key, changes[key]]))
+    await Incident.updateOne({ id: incident.id }, { $set: { ...newValue, updatedAt: new Date().toISOString() } }, { session, runValidators: true })
+    await recordChange(incident.id, 'UPDATED', oldValue, newValue, actorId, session)
+    return getIncident(incident.id, session)
+  })
+}
+
+export async function deleteIncident (incidentId) {
+  return transact(async session => {
+    await guard('incidents', session)
+    const incident = await findIncident(incidentId, session)
+    check(incident.status === 'REPORTED' && incident.assignedAnalystId === null, 409, 'INCIDENT_LOCKED', 'Only unassigned Reported incidents can be deleted')
+    await Comment.deleteMany({ incidentId }).session(session)
+    await History.deleteMany({ incidentId }).session(session)
+    return (await Incident.deleteOne({ id: incidentId }).session(session)).deletedCount === 1
+  })
+}
+export async function listAssignedIncidents () {
+  const rows = await Incident.find({ assignedAnalystId: { $ne: null } }).sort({ id: 1 }).lean()
+  return Promise.all(rows.map(row => incidentView(row)))
+}
+
+export async function metricCounts () {
+  const signedIn = await Session.distinct('accountId', { revoked: false, expiresAt: { $gt: Math.floor(Date.now() / 1000) } })
+  const [activeIncidents, criticalAlerts, onlineAnalysts] = await Promise.all([
+    Incident.countDocuments({}).openOnly(), Incident.countDocuments({ priority: 'CRITICAL' }).openOnly(),
+    Account.countDocuments({ id: { $in: signedIn }, active: true, role: 'ANALYST' })
+  ])
+  return { activeIncidents, criticalAlerts, onlineAnalysts }
+}

@@ -1,14 +1,10 @@
 import express from 'express'
-import { listActiveCategories } from '../../data/cirsStore.js'
-import { db } from '../../data/db.js'
-import { check, fields } from '../../utils/validation.js'
+import { roles } from '../../security/auth.js'
+import { asyncHandler } from '../../utils/asyncHandler.js'
+import * as controller from '../../controllers/categoryController.js'
 
 const router = express.Router()
-router.get('/api/categories', (req, res) => {
-  fields(req.query, ['active'])
-  if (req.query.active === undefined) return res.json(listActiveCategories())
-  check(req.query.active === 'all', 400, 'INVALID_FILTER', 'Only active=all is supported')
-  check(req.user.role === 'ADMIN', 403, 'FORBIDDEN', 'Only administrators can list inactive categories')
-  res.json(db.prepare('SELECT * FROM categories ORDER BY id').all().map(row => ({ ...row, active: row.active === 1 })))
-})
+router.get('/api/categories', asyncHandler(controller.list))
+router.post('/api/categories', roles('ADMIN'), asyncHandler(controller.create))
+router.put('/api/categories/:id', roles('ADMIN'), asyncHandler(controller.update))
 export default router
