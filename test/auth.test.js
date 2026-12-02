@@ -1,18 +1,15 @@
-import { beforeEach, describe, it, expect } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import request from 'supertest'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import app from '../src/app.js'
-import { db } from '../src/data/db.js'
-import { resetStore } from '../src/data/cirsStore.js'
-import { resetAccounts } from '../src/security/auth.js'
+import { Account, Analyst, Session, Setting } from '../src/models/index.js'
 
 const password = process.env.CIRS_DEMO_PASSWORD || 'CampusDemo2026!'
 async function login (email = 'admin@example.test') {
   const result = await request(app).post('/api/auth/login').send({ email, password }).expect(200)
   return result.body.token
 }
-beforeEach(() => { resetStore(); resetAccounts() })
 
 describe('SCRUM-10 real authentication and sessions', () => {
   it.each(['admin@example.test', 'maya.chen@example.test', 'campus.user@example.test'])('logs in %s and returns only public account fields', async email => {
@@ -22,9 +19,9 @@ describe('SCRUM-10 real authentication and sessions', () => {
     expect(result.body.user).not.toHaveProperty('password')
     const me = await request(app).get('/api/auth/me').auth(result.body.token, { type: 'bearer' }).expect(200)
     expect(me.body.email).toBe(email)
-    const stored = db.prepare('SELECT password_hash FROM accounts WHERE email = ?').get(email)
-    expect(stored.password_hash).not.toBe(password)
-    expect(bcrypt.compareSync(password, stored.password_hash)).toBe(true)
+    const stored = await Account.findOne({ email }).select('+passwordHash').lean()
+    expect(stored.passwordHash).not.toBe(password)
+    expect(bcrypt.compareSync(password, stored.passwordHash)).toBe(true)
   })
   it('uses the same public error for unknown, wrong-password and inactive logins', async () => {
     const attempts = [
@@ -40,7 +37,7 @@ describe('SCRUM-10 real authentication and sessions', () => {
     await request(app).get('/api/auth/me').expect(401)
     const token = await login()
     await request(app).get('/api/auth/me').auth(token + 'changed', { type: 'bearer' }).expect(401)
-    db.prepare('UPDATE auth_sessions SET expires_at = 1').run()
+    await Session.updateMany({}, { expiresAt: 1 })
     await request(app).get('/api/auth/me').auth(token, { type: 'bearer' }).expect(401)
   })
   it('revokes logout server-side so the same token cannot be replayed', async () => {
@@ -51,14 +48,14 @@ describe('SCRUM-10 real authentication and sessions', () => {
   it('rejects a signed expired JWT even while the database session is still live', async () => {
     const token = await login()
     const decoded = jwt.decode(token)
-    const secret = process.env.JWT_SECRET || db.prepare("SELECT value FROM auth_settings WHERE key = 'jwt_secret'").get().value
+    const secret = process.env.JWT_SECRET || (await Setting.findById('jwt_secret').lean()).value
     const expired = jwt.sign({ sub: decoded.sub, jti: decoded.jti, iss: decoded.iss, aud: decoded.aud, exp: 1 }, secret, { algorithm: 'HS256' })
     await request(app).get('/api/auth/me').auth(expired, { type: 'bearer' }).expect(401)
     await request(app).get('/api/auth/me').auth(token, { type: 'bearer' }).expect(200)
   })
   it('checks the current active state on every request', async () => {
     const token = await login('campus.user@example.test')
-    db.prepare('UPDATE accounts SET active = 0 WHERE id = 100').run()
+    await Account.updateOne({ id: 100 }, { active: false })
     await request(app).get('/api/auth/me').auth(token, { type: 'bearer' }).expect(401)
   })
 })
@@ -81,24 +78,24 @@ describe('SCRUM-11 administration and live role checks', () => {
   it.each([
     { password: 'short' }, { password: 'é'.repeat(37) }, { role: 'OWNER' }, { email: 'bad-address' }, { active: 'yes' }
   ])('refuses invalid account input %j without a new account', async bad => {
-    const before = db.prepare('SELECT COUNT(*) AS n FROM accounts').get().n
+    const before = await Account.countDocuments()
     await request(app).post('/api/users').auth(await login(), { type: 'bearer' })
       .send({ name: 'Valid Name', email: 'valid@example.test', password: 'ExampleSecure2026!', role: 'USER', ...bad }).expect(400)
-    expect(db.prepare('SELECT COUNT(*) AS n FROM accounts').get().n).toBe(before)
+    expect(await Account.countDocuments()).toBe(before)
   })
   it('keeps analyst directory and accounts consistent', async () => {
     const token = await login()
     const created = await request(app).post('/api/users').auth(token, { type: 'bearer' })
       .send({ name: 'New Analyst', email: 'new.analyst@example.test', password: 'ExampleSecure2026!', role: 'ANALYST' }).expect(201)
-    expect(db.prepare('SELECT role FROM analysts WHERE id = ?').get(created.body.id).role).toBe('ANALYST')
+    expect((await Analyst.findOne({ id: created.body.id }).lean()).role).toBe('ANALYST')
     await request(app).put(`/api/users/${created.body.id}`).auth(token, { type: 'bearer' }).send({ active: false }).expect(200)
-    expect(db.prepare('SELECT active FROM analysts WHERE id = ?').get(created.body.id).active).toBe(0)
+    expect((await Analyst.findOne({ id: created.body.id }).lean()).active).toBe(false)
   })
   it('blocks analyst deactivation and demotion until open reports are reassigned', async () => {
     const token = await login()
     await request(app).put('/api/users/1').auth(token, { type: 'bearer' }).send({ active: false }).expect(409)
     await request(app).put('/api/users/1').auth(token, { type: 'bearer' }).send({ role: 'USER' }).expect(409)
-    expect(db.prepare('SELECT active,role FROM accounts WHERE id = 1').get()).toEqual({ active: 1, role: 'ANALYST' })
+    expect(await Account.findOne({ id: 1 }).select('active role -_id').lean()).toEqual({ active: true, role: 'ANALYST' })
   })
   it('protects the last active administrator', async () => {
     const token = await login()
@@ -108,7 +105,7 @@ describe('SCRUM-11 administration and live role checks', () => {
   it('does not permit deleting accounts and preserves associated history', async () => {
     const token = await login()
     await request(app).delete('/api/users/100').auth(token, { type: 'bearer' }).expect(405)
-    expect(db.prepare('SELECT id FROM accounts WHERE id = 100').get()).toEqual({ id: 100 })
+    expect(await Account.findOne({ id: 100 }).select('id -_id').lean()).toEqual({ id: 100 })
   })
   it('applies changed roles on the next request even with an existing JWT', async () => {
     const token = await login()

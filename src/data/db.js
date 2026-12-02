@@ -1,59 +1,39 @@
-// SQLite connection and schema for CIRS.
-// DB_PATH selects the database file; ':memory:' gives a throwaway database (used by tests).
-import Database from 'better-sqlite3'
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { MongoClient } from 'mongodb'
+import { connection, models, Counter, Setting } from '../models/index.js'
+export { connection }
 
-const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
-export const dbPath = process.env.DB_PATH || path.join(projectRoot, 'data', 'cirs.db')
-
-if (dbPath !== ':memory:') fs.mkdirSync(path.dirname(dbPath), { recursive: true })
-
-export const db = new Database(dbPath)
-if (dbPath !== ':memory:') db.pragma('journal_mode = WAL')
-db.pragma('foreign_keys = ON')
-
-db.exec(`
-  CREATE TABLE IF NOT EXISTS analysts (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1
-  );
-
-  CREATE TABLE IF NOT EXISTS analyst_presence (
-    analyst_id INTEGER PRIMARY KEY REFERENCES analysts(id) ON DELETE CASCADE,
-    online INTEGER NOT NULL DEFAULT 0
-  );
-
-  CREATE TABLE IF NOT EXISTS categories (
-    id INTEGER PRIMARY KEY,
-    name TEXT NOT NULL UNIQUE,
-    active INTEGER NOT NULL DEFAULT 1
-  );
-
-  CREATE TABLE IF NOT EXISTS incidents (
-    id INTEGER PRIMARY KEY,
-    title TEXT NOT NULL,
-    description TEXT NOT NULL,
-    category_id INTEGER NOT NULL REFERENCES categories(id),
-    reporter_id INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    priority TEXT NOT NULL,
-    assigned_analyst_id INTEGER REFERENCES analysts(id),
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS incident_history (
-    id INTEGER PRIMARY KEY,
-    incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
-    action TEXT NOT NULL,
-    actor_id INTEGER NOT NULL,
-    old_value TEXT,
-    new_value TEXT,
-    at TEXT NOT NULL
-  );
-`)
+/** Native driver verification is separate from the awaited ODM connection. */
+export async function verifyNativeConnection (uri) {
+  const client = new MongoClient(uri, { serverSelectionTimeoutMS: 10000 })
+  try {
+    await client.connect()
+    const result = await client.db().command({ ping: 1 })
+    return { driver: 'MongoClient', ok: result.ok === 1, databaseName: client.db().databaseName }
+  } finally { await client.close() }
+}
+export async function connectDatabase (uri = process.env.MONGO_URI || process.env.MONGODB_URI) {
+  if (connection.readyState === 1) return connection
+  if (!uri) throw new Error('Set MONGO_URI before starting CIRS')
+  await verifyNativeConnection(uri)
+  await connection.openUri(uri, { serverSelectionTimeoutMS: 10000, autoIndex: true })
+  try {
+    for (const model of Object.values(models)) await model.init()
+    for (const name of ['accounts', 'categories', 'incidents', 'setup']) {
+      await Setting.updateOne({ _id: `guard:${name}` }, { $setOnInsert: { revision: 0 } }, { upsert: true })
+    }
+    return connection
+  } catch (error) { await connection.close(); throw error }
+}
+export async function disconnectDatabase () { await connection.close() }
+export async function transact (callback) {
+  const session = await connection.startSession()
+  try { return await session.withTransaction(() => callback(session), { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }) } finally { await session.endSession() }
+}
+export async function nextId (namespace, session) {
+  const row = await Counter.findOneAndUpdate({ _id: namespace }, { $inc: { seq: 1 } }, { upsert: true, returnDocument: 'after', session })
+  if (!Number.isSafeInteger(row.seq)) throw new Error('Identifier range exhausted')
+  return row.seq
+}
+export async function guard (name, session) {
+  await Setting.updateOne({ _id: `guard:${name}` }, { $inc: { revision: 1 } }, { upsert: true, session })
+}
