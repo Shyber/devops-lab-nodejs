@@ -1,60 +1,83 @@
-# CIRS — Lab 7 : MongoDB, Mongoose et MVC
+# CIRS — Lab 8 : React, Express et MongoDB
 
-Cette version fait évoluer le projet des Labs 2 à 6 vers MongoDB. Le besoin reste le même : un utilisateur du campus signale un incident ; l’équipe informatique l’affecte, suit son traitement et conserve son historique.
+Le frontend React du projet CIRS utilise les vraies routes du backend MongoDB du Lab 7. Aucun incident fictif n’est chargé au lancement normal. Le sujet de référence est `TP8.pdf` (14 pages) : les exemples « doctors » sont adaptés aux incidents, avec les identifiants numériques `id` de notre API.
 
-Le frontend existant est conservé. La création d’un frontend React appartient au Lab 8. Les anciennes archives et les chiffres des Labs précédents sont des preuves datées ; ils ne constituent pas les résultats du Lab 7.
-
-## Démarrer l’application intégrée
-
-Utiliser Node.js 24 et npm. Sur Windows, `npm.cmd` fonctionne si le lanceur PowerShell `npm.ps1` est bloqué.
+## Structure
 
 ```text
+frontend/    React + Vite + React Router, composants, hooks et tests Playwright
+backend/     Express, authentification, services, modèles Mongoose et tests
+docs/        Documentation et anciennes remises datées
+package.json Commandes communes et npm workspaces
+```
+
+Le backend est déplacé sans réécrire ses contrats. L’interface historique reste à `/app/` ; la nouvelle interface React se trouve à `/ui/`. `GET /api` fournit le point de connexion du sujet, sans ouvrir l’accès aux ressources métier.
+
+## Installer et lancer
+
+Utiliser Node.js 24 et npm depuis la racine. Le projet déclare Node.js 20.19 minimum. Sous PowerShell, utiliser `npm.cmd` si `npm.ps1` est bloqué.
+
+```bash
 npm ci
 ```
 
-Copier `.env.example` vers un fichier local `.env`, puis renseigner l’URI MongoDB sans jamais la commiter. Le serveur doit attendre une connexion valide avant de démarrer. Ouvrir ensuite `http://127.0.0.1:3000/app/`.
+Copier **`backend/.env.example` vers `backend/.env`**, renseigner localement `MONGO_URI` et conserver `CIRS_MODE=client`. Ne jamais placer l’URI dans le frontend, une variable `VITE_*`, un commit ou une archive partagée. Si une ancienne installation avait son `.env` à la racine, le conserver et en placer une copie locale dans `backend/.env` : le backend est désormais lancé depuis son workspace.
 
-```text
+Premier terminal :
+
+```bash
+npm run db:verify
+npm run dev:backend
+```
+
+Second terminal, à la racine :
+
+```bash
+npm run dev:frontend
+```
+
+Ouvrir **http://127.0.0.1:5173/ui/**. Vite transmet `/api` à `127.0.0.1:3000`. Un autre backend peut être sélectionné par `CIRS_API_TARGET` pour le processus Vite. Le proxy préserve le Host pour le contrôle d’origine de la première installation.
+
+Pour servir le build avec Express :
+
+```bash
+npm run build:frontend
 npm start
 ```
 
-Une installation propre ne crée ni faux comptes ni incidents préchargés. Le formulaire de première installation crée le premier administrateur ; celui-ci ajoute les autres comptes. Les cinq catégories standard peuvent être adaptées. Les comptes USER déposent les signalements ; ANALYST et ADMIN assurent les actions informatiques ; ADMIN gère aussi comptes et catégories.
+Ouvrir **http://127.0.0.1:3000/ui/**. Les liens directs vers les pages React sont pris en charge. Compiler localement ne constitue pas un déploiement public.
 
-Les données de cette version sont conservées dans MongoDB. L’ancienne base SQLite du Lab 6 n’est ni importée automatiquement ni supprimée. Le lancement local ne constitue pas un déploiement chez un client.
+## Parcours et droits
 
-## Connexion Atlas et vérifications
+- **USER** : connexion, aperçu de ses signalements, formulaire contrôlé, édition et suppression d’un incident encore `REPORTED` et non affecté.
+- **ANALYST** : incidents du campus, affectations, priorités, transitions autorisées, commentaires et notes internes.
+- **ADMIN** : traitement, comptes et catégories.
+- Les incidents `CLOSED` et `REJECTED` sont en lecture seule. La résolution et le rejet nécessitent une raison publique.
+- Les métriques proviennent des données de l’API ; les analystes en ligne sont calculés à partir des sessions valides.
 
-Le sujet demande d’abord de vérifier Atlas avec le pilote natif, puis de travailler avec les modèles Mongoose. Une connexion `MongoClient` réussie ne connecte pas automatiquement Mongoose : la connexion utilisée par les modèles est attendue explicitement.
+La première installation crée le premier administrateur uniquement depuis le poste local. Une base déjà initialisée conserve ses comptes. Utiliser un compte `USER` pour démontrer la création d’un incident : un administrateur ne contourne pas cette règle.
 
-Un résultat local obtenu avec un MongoDB temporaire ne prouve pas une connexion à Atlas. Pour la preuve Atlas, conserver le nom non secret de la base, le message de connexion réellement observé et une inspection `mongosh` de la base choisie. Masquer les identifiants, URI et données personnelles dans les captures. Ne jamais présenter un message d’exemple comme une exécution réelle.
+Les erreurs réseau et HTTP sont affichées. Les formulaires conservent leurs saisies après un échec. La suppression met à jour la liste après confirmation du serveur. Le jeton est gardé dans le stockage de session de l’onglet ; l’API vérifie aussi son expiration, sa révocation et les droits actuels.
 
-## Organisation du code
+## Vérifier
 
-```text
-Route HTTP → contrôle d’accès → contrôleur → service/modèle Mongoose → MongoDB
-```
-
-Les routes relient les chemins aux fonctions. Les contrôleurs organisent les réponses, les services portent les opérations métier et les modèles définissent les données. Les middlewares et contrôleurs asynchrones transmettent leurs erreurs au gestionnaire Express.
-
-Les identifiants publics numériques, les chemins d’API et les formats attendus par l’interface sont conservés. Les champs internes MongoDB ne doivent pas remplacer ces contrats. Les modifications liées à l’historique sont réalisées ensemble dans des transactions. Une session, son expiration, sa révocation et le rôle actuel sont contrôlés côté serveur ; masquer un bouton ne constitue pas une protection d’accès.
-
-## Tests
-
-```text
+```bash
 npm run lint
 npm run practice
 npm run modules
 npm run test:coverage
+npm run build:frontend
+npm run test:e2e
 ```
 
-Les tests unitaires ciblent des règles sans base ni HTTP. Les tests d’intégration traversent Express, les contrôleurs, les modèles et une base MongoDB temporaire isolée, configurée en replica set pour les transactions. Les tests ne doivent jamais nettoyer la base applicative Atlas. Les dépendances et leurs versions résolues figurent dans `package-lock.json`.
+Les tests backend utilisent un MongoDB temporaire avec transactions. Playwright lance sa propre base isolée, un backend de test et Vite, sans charger `backend/.env` ni accéder à Atlas. Les comptes `example.test` sont uniquement des fixtures temporaires. Le premier lancement peut télécharger un binaire MongoDB.
 
-Les résultats à annoncer sont ceux des sorties réellement conservées pour cette version. Les commandes et preuves propres à chaque contribution sont précisées dans le README de son ZIP. Les premiers lots ne représentent pas une application complète : les contrôles d’un lot et le contrôle de livraison globale ont des portées différentes.
+Installer Chromium si nécessaire : `npx playwright install chromium`. Avec Chrome déjà installé, `CIRS_BROWSER_CHANNEL=chrome` sélectionne ce navigateur pour les tests. La CI utilise Chromium sous Linux. Les scripts ne nettoient pas la base applicative.
 
-## Contributions de l’équipe
+## Contributions
 
-Les quatre archives s’appliquent dans l’ordre **Yuba → Olivia → Sid Ahmed → Kandarp**. Elles contiennent les changements à intégrer, leurs sources, un patch et un manifeste d’intégrité. Le README de chaque archive précise les lots préalables et la version de départ.
+Ordre : **Yuba → Olivia → Kandarp → Sid Ahmed**. La branche commune est `lab8/integration`. Les trois premiers lots sont intermédiaires : l’application complète est compilée et testée après le dernier lot. Chaque membre commit avec sa propre identité puis crée une PR vers cette branche. Les ZIP ne constituent pas une preuve de soumission GitHub.
 
-Chaque membre utilise sa propre branche et sa propre identité GitHub. Les archives sont un moyen de transport ; ce sont les fichiers du projet, et non le ZIP complet, qui sont commités. Aucune exécution par un outil ne doit être décrite comme une action personnelle passée d’un membre. Les PR sont examinées avant intégration ; l’application complète est validée avant la fusion finale vers `main`.
+La PR finale vers `main` sera créée après les quatre contributions réelles et leurs contrôles. Voir [le guide d’intégration](docs/LAB8_INTEGRATION.md). Les documents des Labs précédents restent historiques.
 
-Voir [la procédure d’intégration](docs/LAB7_INTEGRATION.md). Les documents d’anciennes remises présents dans `docs/` restent historiques lorsqu’ils décrivent SQLite ou des résultats antérieurs.
+PropTypes est optionnel dans le sujet. Cette réalisation JavaScript valide les entrées dans les formulaires et dans l’API ; elle ne prétend pas que React 19 exécute les anciens contrôles PropTypes.

@@ -53,3 +53,8 @@ Thumbs.db
 .github/workflows/*.cache
 # Local SQLite database
 /data/
+/backend/data/
+
+# Browser test artifacts
+playwright-report/
+test-results/

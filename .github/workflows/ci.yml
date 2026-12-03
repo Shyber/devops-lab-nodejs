@@ -2,13 +2,13 @@ name: CI
 
 on:
   push:
-    branches: ["main", "lab7/**"]
+    branches: ["main", "lab7/**", "lab8/**"]
   pull_request:
-    branches: ["main", "lab7/**"]
+    branches: ["main", "lab7/**", "lab8/**"]
 
 jobs:
   lint-and-unit:
-    name: Scoped checks ? lint and isolated unit tests
+    name: Backend lint and isolated unit tests
     runs-on: ubuntu-latest
     outputs:
       complete: ${{ steps.stage.outputs.complete }}
@@ -22,21 +22,20 @@ jobs:
         id: stage
         shell: bash
         run: |
-          if test -f src/controllers/metricsController.js; then
+          if test -f frontend/src/pages/IncidentDetailPage.jsx; then
             echo "complete=true" >> "$GITHUB_OUTPUT"
           else
             echo "complete=false" >> "$GITHUB_OUTPUT"
-            echo "Intermediate lot: global application verification remains pending."
+            echo "Intermediate Lab 8 lot: the complete React delivery remains pending."
           fi
       - run: npm ci
       - run: npm run practice
       - run: npm run modules
-      - run: npm run lint
-      - name: Unit tests without MongoDB
-        run: npm run test:unit
+      - run: npm run lint:backend
+      - run: npm run test:unit
 
   delivery-checks:
-    name: Global delivery gate ? integration and coverage
+    name: Complete MERN build, integration and browser verification
     needs: lint-and-unit
     if: needs.lint-and-unit.outputs.complete == 'true' || github.base_ref == 'main' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -45,9 +44,9 @@ jobs:
       - name: Refuse incomplete delivery to main
         shell: bash
         run: |
-          for file in src/controllers/metricsController.js src/controllers/incidentController.js src/controllers/workflowController.js src/controllers/authController.js src/models/index.js src/data/seed.js test/mongo-models.test.js; do
+          for file in frontend/src/pages/DashboardPage.jsx frontend/src/pages/IncidentDetailPage.jsx frontend/src/pages/IncidentsPage.jsx backend/src/models/index.js; do
             if ! test -f "$file"; then
-              echo "::error::Lab 7 assembly incomplete: missing $file. Integrate all four lots before targeting main."
+              echo "::error::Lab 8 assembly incomplete: missing $file. Integrate all four contributions before targeting main."
               exit 1
             fi
           done
@@ -56,14 +55,25 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Full tests with transaction-capable temporary MongoDB and coverage
-        run: npm test -- --coverage
+      - run: npm run lint
+      - run: npm run build
+      - name: Full backend tests and coverage
+        run: npm run test:coverage
         env:
           MONGOMS_DOWNLOAD_DIR: ${{ runner.temp }}/mongodb-binaries
-      - name: Preserve coverage report
+      - name: Install Chromium for browser verification
+        run: npx playwright install --with-deps chromium
+      - name: React frontend with real Express and isolated MongoDB
+        run: npm run test:e2e
+        env:
+          MONGOMS_DOWNLOAD_DIR: ${{ runner.temp }}/mongodb-binaries
+      - name: Preserve verification reports
         uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: coverage-report
-          path: coverage
+          name: lab8-verification
+          path: |
+            backend/coverage
+            frontend/playwright-report
+            frontend/test-results
           if-no-files-found: ignore
