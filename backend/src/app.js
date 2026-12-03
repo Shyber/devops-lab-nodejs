@@ -17,8 +17,17 @@ app.use((req, res, next) => {
   next()
 })
 app.get('/', (_req, res) => res.json({ ok: true, message: 'Cyber Incident Reporting System API' }))
+// The React connection checkpoint is public; application resources remain protected.
+app.get('/api', (_req, res) => res.json({ ok: true, message: 'Cyber Incident Reporting System API' }))
 app.get('/health', (_req, res) => res.status(200).send('OK'))
 app.use('/app', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')))
+const frontendDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'frontend', 'dist')
+app.use('/ui', express.static(frontendDist))
+app.get('/ui/*', (_req, res, next) => {
+  const indexFile = path.join(frontendDist, 'index.html')
+  if (!fs.existsSync(indexFile)) return next()
+  res.sendFile(indexFile)
+})
 app.get('/api/setup/status', asyncHandler(setup.status))
 app.post('/api/setup', asyncHandler(setup.create))
 app.use('/api', (req, res, next) => {
