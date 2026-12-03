@@ -3,8 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=20.19.0" },
-  "workspaces": ["backend", "frontend"],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
   "scripts": {
     "start": "npm run start --workspace backend",
     "start:demo": "npm run start:demo --workspace backend",
@@ -28,5 +33,21 @@
     "modules": "npm run modules --workspace backend",
     "db:verify": "npm run db:verify --workspace backend",
     "db:reset": "npm run db:reset --workspace backend"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "flatted": "3.5.1",
+    "handlebars": "4.7.10",
+    "httpntlm": "1.8.15",
+    "jose@<5": "4.15.9",
+    "lodash": "4.18.1",
+    "node-forge": "1.4.4",
+    "postman-runtime": "7.57.0",
+    "postman-request": "2.88.1-postman.53",
+    "postman-sandbox": "6.9.0",
+    "qs": "6.17.1",
+    "underscore": "1.13.8",
+    "uuid@<11": "11.1.1",
+    "postman-collection": "5.3.1"
   }
 }

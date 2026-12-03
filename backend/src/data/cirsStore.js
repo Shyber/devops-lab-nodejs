@@ -2,12 +2,14 @@ import { Account, Analyst, Category, Incident, Comment, History, Session, Counte
 import { transact, nextId, guard } from './db.js'
 import { check, id, isFinal } from '../utils/validation.js'
 import { demoMode } from '../config.js'
+import { assertFixtureDatabase } from './fixtureSafety.js'
 
 export const demoReporter = { id: 100, name: 'Demo Campus User', role: 'USER' }
 export const demoOperator = { id: 1, name: 'Maya Chen', role: 'ANALYST' }
 const categoryNames = ['Phishing', 'Suspicious Link', 'Compromised Account', 'Malware', 'Other']
 
 export async function seedDomain (session) {
+  assertFixtureDatabase()
   for (const [index, name] of categoryNames.entries()) await Category.create([{ id: index + 1, name, active: true }], { session })
   await Category.create([{ id: 6, name: 'Retired training category', active: false }], { session })
   for (const [analystId, name, email, active] of [[1, 'Maya Chen', 'maya.chen@example.test', true], [2, 'Leo Martin', 'leo.martin@example.test', true], [3, 'Nora Silva', 'nora.silva@example.test', false]]) {
@@ -34,6 +36,7 @@ export async function seedDomain (session) {
 
 /** Explicit fixture reset; the clean client installation cannot call this. */
 export async function resetStore () {
+  assertFixtureDatabase()
   check(demoMode, 403, 'DEMO_ONLY', 'Fixture reset requires CIRS_MODE=demo')
   return transact(async session => {
     await guard('accounts', session)
@@ -46,6 +49,7 @@ export async function resetStore () {
 }
 
 export async function ensureSeeded () {
+  if (demoMode) assertFixtureDatabase()
   return transact(async session => {
     await guard('accounts', session)
     await guard('categories', session)
@@ -78,8 +82,15 @@ export async function incidentView (row, session) {
 }
 
 export async function listAnalysts (active) {
-  const rows = await Analyst.find(active === 'all' ? {} : { active: Boolean(active) }).sort({ id: 1 }).lean()
-  return rows.map(analystView)
+  const filter = active === 'all' ? {} : { active: Boolean(active) }
+  let eligibleEmails
+  if (active === true) {
+    const accounts = await Account.find({ active: true, role: 'ANALYST' }).select('id email').lean()
+    eligibleEmails = new Map(accounts.map(row => [row.id, row.email.toLowerCase()]))
+    Object.assign(filter, { role: 'ANALYST', id: { $in: [...eligibleEmails.keys()] } })
+  }
+  const rows = await Analyst.find(filter).sort({ id: 1 }).lean()
+  return rows.filter(row => !eligibleEmails || eligibleEmails.get(row.id) === row.email.toLowerCase()).map(analystView)
 }
 export const getAnalyst = async analystId => analystView(await Analyst.findOne({ id: analystId }).lean())
 export const emailExists = async email => Boolean(await Analyst.exists({ email }))
@@ -104,7 +115,7 @@ export async function requireActiveCategory (categoryId, session) {
   return category
 }
 
-export async function listIncidents ({ status, priority, categoryId, category, reporterId } = {}) {
+async function incidentFilter ({ status, priority, categoryId, category, reporterId } = {}) {
   const filter = {}
   if (status !== undefined) filter.status = status
   if (priority !== undefined) filter.priority = priority
@@ -112,11 +123,24 @@ export async function listIncidents ({ status, priority, categoryId, category, r
   if (reporterId !== undefined) filter.reporterId = reporterId
   if (category !== undefined) {
     const matched = await Category.findOne({ name: category }).lean()
-    if (!matched) return []
-    filter.categoryId = matched.id
+    filter.categoryId = matched ? matched.id : -1
   }
+  return filter
+}
+
+export async function listIncidents (options = {}) {
+  const filter = await incidentFilter(options)
   const records = await Incident.find(filter).sort({ createdAt: -1, id: -1 }).lean()
   return Promise.all(records.map(row => incidentView(row)))
+}
+
+export async function listIncidentPage (options, page, pageSize) {
+  const filter = await incidentFilter(options)
+  const [total, records] = await Promise.all([
+    Incident.countDocuments(filter),
+    Incident.find(filter).sort({ createdAt: -1, id: -1 }).skip((page - 1) * pageSize).limit(pageSize).lean()
+  ])
+  return { items: await Promise.all(records.map(row => incidentView(row))), total, page, pageSize, totalPages: Math.ceil(total / pageSize) }
 }
 
 export const getIncident = async (incidentId, session) => incidentView(await Incident.findOne({ id: incidentId }).session(session || null).lean(), session)

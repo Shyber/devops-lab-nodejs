@@ -9,7 +9,7 @@ function displayDate (value) {
 }
 
 /** The API exposes numeric id, not MongoDB's internal _id. */
-export default function IncidentRow ({ incident, categoryName, canDelete, busy, onDelete }) {
+export default function IncidentRow ({ incident, categoryName, canDelete, busy, onDelete, showIT = false }) {
   return (
     <tr>
       <td><span className='muted'>#{incident.id}</span></td>
@@ -17,6 +17,7 @@ export default function IncidentRow ({ incident, categoryName, canDelete, busy, 
       <td>{categoryName || `Category #${incident.categoryId}`}</td>
       <td><StatusBadge value={incident.status} /></td>
       <td><StatusBadge value={incident.priority} /></td>
+      {showIT && <><td>Account #{incident.reporterId}</td><td>{incident.assignedAnalystId == null ? 'Unassigned' : `Analyst #${incident.assignedAnalystId}`}</td></>}
       <td><time dateTime={incident.createdAt}>{displayDate(incident.createdAt)}</time></td>
       <td>
         <div className='toolbar'>

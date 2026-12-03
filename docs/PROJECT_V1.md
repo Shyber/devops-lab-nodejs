@@ -1,86 +1,63 @@
-# CIRS project v1
+# CIRS — current architecture and contracts
 
-This local application implements the campus incident-reporting project described in Lab2. It continues the existing CIRS API and Olivia's SQLite work rather than replacing their Git history. Earlier Lab5 reports and their in-memory examples describe their dated snapshots; use the current source, API contracts and fresh verification records for the present delivery.
+This document describes the MongoDB/React implementation and the audit follow-up branch. Historical PostgreSQL proposals and SQLite/vanilla Lab 6 snapshots remain preserved in the original course archives and [the historical document](history/PROJECT_V1_LAB6.md). They are not startup instructions for this version.
 
 ## Architecture
 
-- `src/app.js` assembles the Express API, authenticates protected `/api` requests, mounts the static frontend at `/app`, and returns structured errors.
-- `src/data/db.js` opens an embedded SQLite database with foreign-key enforcement. Client mode uses `data/client.sqlite`; explicit `CIRS_MODE=demo` uses `data/cirs.db`. `DB_PATH` selects another database. Database files and the generated authentication secret remain under the git-ignored data directory.
-- `src/data/cirsStore.js` provides transactional incident data access. An assignment updates an existing incident; it does not create a second report. History entries and their associated updates are committed together.
-- `src/security/auth.js` manages accounts, password hashes, signed sessions and role checks. `src/security/access.js` checks access to individual reports.
-- `public/` contains the browser interface, with frontend JavaScript separate from backend modules. It stores the JWT in memory rather than browser persistence. Refreshing the page requires login again.
-
-Lab2 describes React/Express/PostgreSQL as a **proposed** stack. This implementation retains the delivered SQLite database and uses a small vanilla JavaScript frontend served by Express. These are explicit implementation choices: they keep the local demonstration reproducible without a separate database server or frontend build step. They are not a claim that React or PostgreSQL was implemented.
-
-## Run locally
-
-Use Node.js 24 to match the CI environment.
-
 ```text
-npm ci
-npm start
+React pages → hooks/api client → Express routes → authorization → controllers/services → Mongoose → MongoDB
 ```
 
-Open `http://127.0.0.1:3000/app/`. The server binds to loopback for the local demonstration. `PORT` changes the port, and `DB_PATH` changes the SQLite file. `npm run dev` starts the server with Node's watch mode. On PowerShell use `npm.cmd` if the `.ps1` launcher is restricted.
+- `frontend/` contains React 19, Vite, React Router, controlled forms and resource hooks. `/ui/` is the current interface. The old interface remains under `/app/` for historical continuity.
+- `backend/src/app.js` mounts the API and compiled React assets, including nested `/ui` routes. `GET /api` is a public connection checkpoint; business resources require authentication.
+- `backend/src/data/db.js` first checks the native MongoDB driver connection, then awaits Mongoose and initializes models/indexes. The server does not listen before successful initialization.
+- MongoDB stores accounts, analyst profiles, sessions, categories, incidents, comments, history, counters and settings. Public API identifiers remain numeric `id`; MongoDB internal fields do not replace the interface contract.
+- Incident/history changes use transactions on a replica set. Passwords are bcrypt hashes. JWTs use a 30-minute lifetime with issuer/audience checks, current-role checks and server-side revocation.
+- In accordance with SCRUM-10, the browser token is held only in JavaScript memory. Refreshing the page requires sign-in again. Tokens are not stored in localStorage/sessionStorage. Browser history/deep links are retained so the user can sign in to the requested page.
 
-The default first launch initialises the schema and standard reporting categories, with no sample accounts or incidents. The one-time local setup creates the first administrator; this endpoint closes as soon as any account exists. Add team accounts through Accounts. Saved records survive a restart. Analyst sign-in counts use distinct valid sessions rather than simulated presence records.
+## Install and start
 
-For a separate test environment, use `npm run start:demo`. To deliberately replace that environment's sample data, accounts and sessions, explicitly set `CIRS_MODE=demo` and a test `DB_PATH`, then run:
+Use Node.js 24 and run `npm ci` from the repository root. Copy `backend/.env.example` to `backend/.env` and set the real `MONGO_URI` locally. Keep `CIRS_MODE=client`. Never expose the URI in frontend code or `VITE_*` variables.
 
-```text
-npm run db:reset
-```
+For development, run `npm run dev:backend` and `npm run dev:frontend` in two terminals at the root, then open `http://127.0.0.1:5173/ui/`. Vite proxies `/api` to `127.0.0.1:3000` unless `CIRS_API_TARGET` is supplied. For the compiled application, run `npm run build:frontend` then `npm start` and open `http://127.0.0.1:3000/ui/`. `PORT` controls the backend port. `DB_PATH`, SQLite files and `:memory:` are not configuration options for this MongoDB version.
 
-This reset is destructive to the selected **local demonstration database**. It is a deliberate command, not a startup action. Ordinary restarts preserve existing incident and account records. Tests use `DB_PATH=:memory:` and do not erase the working demonstration database.
+A clean client installation creates standard categories without demo accounts or incidents. The first local setup creates the first administrator. Later accounts are managed by an administrator. A failed automatic sign-in after successful setup must return to the sign-in flow, without attempting to create the administrator again.
 
-## Fictional demonstration accounts
+## Data isolation
 
-These addresses and people are sample fixtures, not university login credentials. The common initial password is `CampusDemo2026!`; set `CIRS_DEMO_PASSWORD` **before first initialisation or an explicit reset** to use another demo password. Changing that environment variable does not silently replace existing passwords.
+`npm run start:demo` is exclusively for an explicitly separate MongoDB database named `cirs_demo_*` or `cirs_test_*`. Demo initialization rejects other database names before fixture writes. Never run it using the client database. The same guard protects direct fixture/reset entry points; protecting only the reset command is insufficient.
 
-| Email | Role | State |
-| --- | --- | --- |
-| `campus.user@example.test` | USER | Active; owns seeded reports |
-| `other.user@example.test` | USER | Active; separate owner for privacy checks |
-| `maya.chen@example.test` | ANALYST | Active |
-| `leo.martin@example.test` | ANALYST | Active |
-| `nora.silva@example.test` | ANALYST | Inactive; login must be refused |
-| `admin@example.test` | ADMIN | Active |
+`npm run db:reset` is a destructive fixture operation, requires explicit demo mode and an isolated eligible database, and is not a normal startup command. Tests start their own disposable replica set and never read the client `.env`.
 
-The administrator creates additional accounts. There is no self-registration or password-recovery flow. The legacy analyst-creation endpoint creates a corresponding ANALYST account with a random, undisclosed initial password; the administrator must set a known password through account management before that account can be used to log in. No generated initial password is returned by the API or recorded in documentation.
+## Roles and incident lifecycle
 
-Historical directory-only ANALYST records are given matching account IDs by an additive migration when there is no existing ID or email collision. Their initial passwords are also random and undisclosed. Existing accounts are never overwritten. If historical IDs or emails collide, the old directory record is not silently converted into another person's account and cannot be selected as an active authenticated assignment target. The administrator can create a fresh proper account and reassign work. Fictional directory entries do not represent actual people or university accounts.
+USER reports and follows their own incidents. ANALYST and ADMIN perform IT review; ADMIN manages accounts and categories. Every protected request checks the current account and active role, not just the original JWT. Analyst assignment targets must remain active ANALYST accounts; historical profiles are preserved but cannot be offered as active targets after demotion.
 
-## Sessions and permissions
+The normal flow is REPORTED → ASSIGNED → IN_PROGRESS → RESOLVED → CLOSED. Rejection follows allowed transitions. Assignment updates the incident; it does not create another report. Resolution/rejection need a public reason. CLOSED/REJECTED incidents are read-only. Internal notes are hidden from USER accounts.
 
-Passwords are stored as bcrypt hashes. Login issues an HS256 JWT with a 30-minute lifetime, issuer/audience restrictions and a persisted session ID. A random signing secret is generated and retained in the local database, unless `JWT_SECRET` is supplied. No fixed signing secret is committed. The database itself must be protected like other local application data.
+Accounts are deactivated rather than deleted, preserving ownership. The last active administrator cannot be deactivated/demoted; analysts with open assignments must be reassigned first. An account editing its own role refreshes the browser's authenticated identity immediately; deactivation/password changes follow the revoked-session flow.
 
-Every protected API request checks the JWT, session expiration/revocation, and the account's current active state and role. Logout revokes the session server-side. Password replacement revokes that account's previous sessions. A deactivated account or changed role is enforced on the next request, including requests carrying an older token.
+## List and deletion contracts
 
-USER accounts report incidents and view their own reports, public comments and history. Foreign report IDs return the same missing-report response as absent IDs. ANALYST and ADMIN accounts can perform IT review actions; ADMIN additionally manages accounts and categories. Assignment targets must be active ANALYST records. Public responses never include password hashes.
+`GET /api/incidents` and `GET /api/incidents/my` return JSON arrays, preserving the existing body shape. Both accept positive integer `page` (default 1) and `pageSize` (default 20, maximum 50). Responses include `X-Total-Count`, `X-Page`, `X-Page-Size` and `X-Total-Pages`. Empty result sets have zero total pages; an out-of-range page returns an empty array. Invalid values return 400.
 
-Accounts are **deactivated rather than deleted**, as required by the Lab2 SRS, preserving past reports and comments. An analyst with open assignments must have them reassigned before deactivation or role change. The last active administrator cannot be deactivated or demoted. Comments and history are likewise not general-purpose mutable CRUD resources; their domain rules govern the allowed operations.
+The IT endpoint additionally supports status/priority/category filters. `/my` always scopes to the authenticated reporter. The React list exposes Previous/Next and page size; filtering resets the page. The IT list shows reporter and assigned analyst identifiers, including Unassigned. Dashboard totals aggregate the complete relevant data rather than only the first page.
 
-## Requirements and verification map
+The restricted incident DELETE represents withdrawal: only a REPORTED, unassigned incident may be removed by its owner or IT. This intentionally differs from the original SDD's broad retention statement and meets the later CRUD exercise; the restriction is tested. Accounts, comments and audit history do not have unrestricted DELETE operations. Account DELETE is refused (405); deactivation uses PUT. These domain adaptations must be explained during assessment rather than presented as generic full CRUD for every entity.
 
-| Requirement / Jira area | Implementation and evidence to check |
+## Requirement traceability
+
+| Requirement | Implementation / evidence |
 | --- | --- |
-| SRS FR-01, SCRUM-10 | Login/logout forms and API, bcrypt, JWT expiration, revocation and live account checks; `test/auth.test.js` |
-| SRS FR-08, SCRUM-11 | Administrator account API and interface, current roles, last-admin and open-assignment safeguards; `test/auth.test.js` |
-| SRS FR-02/03, SCRUM-12/13 | Guided report creation, server-owned reporter and defaults, My Reports and per-ID ownership checks; incident and privacy tests |
-| SRS FR-04/05/06/10, SCRUM-8 | Incident queue, combined filters, active-analyst assignment, explicit priority and lifecycle rules; workflow tests |
-| SRS FR-07/09, SCRUM-16/17/18/19 | Public comments, IT-only notes, read-only history and final-state protections; workflow and privacy tests |
-| SRS FR-08, SCRUM-20 | Admin category creation, rename and deactivation without deleting old reports; workflow tests |
-| SRS NFR-07, SCRUM-33 | SQLite persistence and an independent create/restart/read scenario |
+| FR-01 / SCRUM-10 | Memory-only login/logout, 30-minute revocable sessions, active/current-role checks; auth tests and browser regressions. |
+| FR-02/03 | Controlled reporting, server-owned defaults, atomic history, private My Reports. |
+| FR-04 | Filtered/paginated IT queue with reporter and assignee columns. |
+| FR-05/06/10 | Assignment, manual priority, permitted status transitions and final-state guards. |
+| FR-07/09 | Public comments, IT-only notes, actor/time/old/new history. |
+| FR-08 | Accounts/categories, uniqueness, last-admin and open-assignment safeguards. |
+| NFR-02/06/07 | Dated workload, three-browser and restart evidence in [ACCEPTANCE](ACCEPTANCE.md). |
+| Human/organizational acceptance | Real novice test, Sprint 2 review/retro and submission receipt remain in [HUMAN_VALIDATION](HUMAN_VALIDATION.md). |
 
-Run the automated checks against the current source:
+## Validation and release status
 
-```text
-npm run lint
-npm test -- --coverage
-npm run practice
-npm run modules
-```
-
-Vitest/Supertest integration tests exercise real login tokens and verify both successful and rejected operations. They supplement the UI checks; they do not prove a user study, a team meeting, actual submission, or browser compatibility by themselves. Browser names, versions and tested scenarios must be recorded only after the corresponding browsers have really been exercised. In particular, do not claim Chrome, Firefox and Edge testing from a single Chromium run.
-
-The retained old Postman collections and old screenshots remain historical evidence until replayed against the present authenticated API. Use current demonstration tokens and a freshly reset isolated database for a reproducible replay. Do not rename an old screenshot to make it look like a new execution.
+The original Lab8 delivery was merged in PR #35 at `e64ef4e002632bfb690cd755ecf6ef39c251863d`; its [CI succeeded](https://github.com/Shyber/devops-lab-nodejs/actions/runs/47136594580). Audit follow-up changes require their own passing checks and review before they can be described as merged. Exact counts belong to each run and commit. See [ACCEPTANCE](ACCEPTANCE.md).

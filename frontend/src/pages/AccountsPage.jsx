@@ -6,7 +6,7 @@ import AccountForm from '../components/AccountForm.jsx'
 import { EmptyState, ErrorMessage, Loading, PageHeader } from '../components/Feedback.jsx'
 
 export default function AccountsPage () {
-  const { isAdmin } = useAuth()
+  const { user, isAdmin, refresh } = useAuth()
   const { data, loading, error, reload } = useResource(isAdmin ? '/api/users' : null)
   const [editing, setEditing] = useState(null)
   const [formKey, setFormKey] = useState(0)
@@ -23,6 +23,11 @@ export default function AccountsPage () {
     setNotice('')
     try {
       await api(account ? `/api/users/${account.id}` : '/api/users', { method: account ? 'PUT' : 'POST', body: values })
+      if (account?.id === user.id) {
+        // Refresh the role before reloading an administrator-only resource.
+        const current = await refresh()
+        if (current.role !== 'ADMIN') return
+      }
       setEditing(null)
       setFormKey(value => value + 1)
       setNotice(account ? 'Account updated.' : 'Account created.')

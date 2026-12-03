@@ -1,23 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../lib/api.js'
+import { api, apiPage } from '../lib/api.js'
 import { useAuth } from '../context/AuthContext.jsx'
 
 /** Load the real, role-appropriate list and keep successful deletions in React state. */
 export default function useIncidents (filters = {}) {
   const { user, isIT, ready } = useAuth()
-  const [result, setResult] = useState({ key: '', incidents: [], error: '' })
+  const [result, setResult] = useState({ key: '', incidents: [], pagination: null, error: '' })
   const [action, setAction] = useState({ key: '', error: '' })
   const [deletingId, setDeletingId] = useState(null)
   const [revision, setRevision] = useState(0)
   const activeRequest = useRef(0)
   const deletionInFlight = useRef(false)
-  const query = new URLSearchParams(Object.entries({
-    status: filters.status,
-    priority: filters.priority,
-    categoryId: filters.categoryId
-  }).filter(([, value]) => value !== undefined && value !== '')).toString()
+  const [pageSize, setPageSize] = useState(20)
+  const [selection, setSelection] = useState({ scope: '', page: 1 })
   const accountId = user?.id
-  const endpoint = isIT ? `/api/incidents${query ? `?${query}` : ''}` : '/api/incidents/my'
+  const filterScope = JSON.stringify([accountId, isIT, isIT ? filters.status || '' : '', isIT ? filters.priority || '' : '', isIT ? filters.categoryId || '' : ''])
+  const page = selection.scope === filterScope ? selection.page : 1
+  const setPage = useCallback(next => setSelection({ scope: filterScope, page: next }), [filterScope])
+  const changePageSize = useCallback(next => {
+    setPageSize(next)
+    setSelection({ scope: filterScope, page: 1 })
+  }, [filterScope])
+  const query = new URLSearchParams(Object.entries({
+    status: isIT ? filters.status : undefined,
+    priority: isIT ? filters.priority : undefined,
+    categoryId: isIT ? filters.categoryId : undefined,
+    page,
+    pageSize
+  }).filter(([, value]) => value !== undefined && value !== '')).toString()
+  const endpoint = `${isIT ? '/api/incidents' : '/api/incidents/my'}?${query}`
   const enabled = ready && Boolean(accountId)
   const requestKey = `${ready}:${accountId || ''}:${endpoint}:${revision}`
 
@@ -27,19 +38,22 @@ export default function useIncidents (filters = {}) {
     const requestId = ++activeRequest.current
     const controller = new AbortController()
     if (!enabled) return () => controller.abort()
-    api(endpoint, { signal: controller.signal })
-      .then(data => {
+    apiPage(endpoint, { signal: controller.signal })
+      .then(({ items, pagination }) => {
         if (controller.signal.aborted || requestId !== activeRequest.current) return
-        if (!Array.isArray(data)) throw new Error('The server returned an invalid incident list.')
-        setResult({ key: requestKey, incidents: data, error: '' })
+        if (page > Math.max(1, pagination.totalPages)) {
+          setPage(Math.max(1, pagination.totalPages))
+          return
+        }
+        setResult({ key: requestKey, incidents: items, pagination, error: '' })
       })
       .catch(cause => {
         if (!controller.signal.aborted && requestId === activeRequest.current) {
-          setResult({ key: requestKey, incidents: [], error: cause.message || 'Incidents could not be loaded.' })
+          setResult({ key: requestKey, incidents: [], pagination: null, error: cause.message || 'Incidents could not be loaded.' })
         }
       })
     return () => controller.abort()
-  }, [enabled, endpoint, requestKey])
+  }, [enabled, endpoint, requestKey, page, setPage])
 
   const deleteIncident = useCallback(async incidentId => {
     if (deletionInFlight.current) return false
@@ -53,10 +67,10 @@ export default function useIncidents (filters = {}) {
         setResult(previous => previous.key === requestKey
           ? { ...previous, incidents: previous.incidents.filter(incident => incident.id !== incidentId) }
           : previous)
-      } else {
-        // A refresh/filter change raced the DELETE; fetch once more after it succeeds.
-        setRevision(value => value + 1)
+        if (result.key === requestKey && result.incidents.length === 1 && page > 1) setPage(page - 1)
       }
+      // Recount after deletion, including when a filter/refresh raced the request.
+      setRevision(value => value + 1)
       return true
     } catch (cause) {
       if (requestId === activeRequest.current) setAction({ key: requestKey, error: cause.message || 'The incident could not be deleted.' })
@@ -65,7 +79,7 @@ export default function useIncidents (filters = {}) {
       deletionInFlight.current = false
       setDeletingId(null)
     }
-  }, [requestKey])
+  }, [requestKey, page, result, setPage])
 
   const settled = enabled && result.key === requestKey
   return {
@@ -74,6 +88,11 @@ export default function useIncidents (filters = {}) {
     error: settled ? result.error : '',
     actionError: action.key === requestKey ? action.error : '',
     deletingId,
+    pagination: settled ? result.pagination : null,
+    page,
+    pageSize,
+    setPage,
+    setPageSize: changePageSize,
     reload,
     deleteIncident
   }

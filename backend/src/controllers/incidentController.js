@@ -1,20 +1,34 @@
-import { listIncidents, createIncident, updateIncident, deleteIncident, findIncident, assignIncident, listAssignedIncidents } from '../data/cirsStore.js'
+import { listIncidentPage, createIncident, updateIncident, deleteIncident, findIncident, assignIncident, listAssignedIncidents } from '../data/cirsStore.js'
 import { check, fields, id, text, statuses, priorities } from '../utils/validation.js'
 import { accessibleIncident } from '../security/access.js'
 
+function pagination (query) {
+  const page = query.page === undefined ? 1 : id(query.page)
+  const pageSize = query.pageSize === undefined ? 20 : id(query.pageSize)
+  check(pageSize <= 50 && Number.isSafeInteger((page - 1) * pageSize), 400, 'INVALID_PAGINATION', 'pageSize must be at most 50 and page must be in range')
+  return { page, pageSize }
+}
+
+async function sendPage (res, filters, query) {
+  const { page, pageSize } = pagination(query)
+  const result = await listIncidentPage(filters, page, pageSize)
+  res.set({ 'X-Total-Count': String(result.total), 'X-Page': String(page), 'X-Page-Size': String(pageSize), 'X-Total-Pages': String(result.totalPages) })
+  res.json(result.items)
+}
+
 export async function list (req, res) {
-  fields(req.query, ['status', 'priority', 'category', 'categoryId'])
+  fields(req.query, ['status', 'priority', 'category', 'categoryId', 'page', 'pageSize'])
   const { status, priority } = req.query
   if (status !== undefined) check(statuses.includes(status), 400, 'INVALID_STATUS', 'Unknown status')
   if (priority !== undefined) check(priorities.includes(priority), 400, 'INVALID_PRIORITY', 'Unknown priority')
   const categoryId = req.query.categoryId === undefined ? undefined : id(req.query.categoryId)
   check(req.query.category === undefined || categoryId === undefined, 400, 'INVALID_FILTER', 'Use category or categoryId, not both')
   const category = req.query.category === undefined ? undefined : text(req.query.category, 'category', 1, 100)
-  res.json(await listIncidents({ status, priority, categoryId, category }))
+  await sendPage(res, { status, priority, categoryId, category }, req.query)
 }
 export async function mine (req, res) {
-  fields(req.query, [])
-  res.json(await listIncidents({ reporterId: req.user.id }))
+  fields(req.query, ['page', 'pageSize'])
+  await sendPage(res, { reporterId: req.user.id }, req.query)
 }
 export async function retrieve (req, res) { res.json(await accessibleIncident(req, req.params.id)) }
 

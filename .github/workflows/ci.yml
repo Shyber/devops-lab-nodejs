@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "lab7/**", "lab8/**"]
+    branches: ["main", "lab7/**", "lab8/**", "fix/**"]
   pull_request:
     branches: ["main", "lab7/**", "lab8/**"]
 
@@ -29,6 +29,8 @@ jobs:
             echo "Intermediate Lab 8 lot: the complete React delivery remains pending."
           fi
       - run: npm ci
+      - name: Audit production dependencies
+        run: npm audit --omit=dev
       - run: npm run practice
       - run: npm run modules
       - run: npm run lint:backend

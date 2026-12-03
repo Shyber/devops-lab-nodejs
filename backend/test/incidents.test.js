@@ -25,7 +25,7 @@ describe('Incidents API - SCRUM-12, SCRUM-13 and SCRUM-26', () => {
     const response = await request(app).get(`/api/incidents?${query}`).expect(200)
     expect(response.body.map(item => item.id)).toEqual(ids)
   })
-  it.each(['status=BANANA', 'priority=urgent', 'categoryId=0', 'categoryId=1.2', 'page=1',
+  it.each(['status=BANANA', 'priority=urgent', 'categoryId=0', 'categoryId=1.2', 'page=0',
     'category=Malware&categoryId=4', 'category=Malware&category=Other', 'status=REPORTED&status=CLOSED'])('rejects malformed filters: %s', async query => {
     await request(app).get(`/api/incidents?${query}`).expect(400)
   })

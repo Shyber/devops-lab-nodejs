@@ -1,3 +1,5 @@
+> Historical Lab 7 integration procedure. Contributions #26–29 and final PR #30 are merged. Do not reapply the transfer ZIPs on current main. The later React delivery is documented in PROJECT_V1.md.
+
 # Lab 7 — Intégrer les quatre contributions CIRS
 
 ## Base et ordre

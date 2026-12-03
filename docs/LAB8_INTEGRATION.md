@@ -1,3 +1,5 @@
+> Historical integration procedure. Contributions #31–34 and final PR #35 are merged. Do not reapply the transfer ZIPs on current main. Current architecture and acceptance are described in PROJECT_V1.md and ACCEPTANCE.md.
+
 # Lab 8 — ordre d’intégration et critères de livraison
 
 ## Base et répartition
