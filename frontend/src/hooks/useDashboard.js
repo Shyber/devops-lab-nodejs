@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api } from '../lib/api.js'
+import { api, apiAll } from '../lib/api.js'
 import { useAuth } from '../context/AuthContext.jsx'
 
 export default function useDashboard () {
@@ -20,8 +20,8 @@ export default function useDashboard () {
       try {
         const options = { signal: controller.signal }
         const [incidents, metrics, analysts] = isIT
-          ? await Promise.all([api('/api/incidents', options), api('/api/metrics', options), api('/api/analysts', options)])
-          : [await api('/api/incidents/my', options), null, []]
+          ? await Promise.all([apiAll('/api/incidents', options), api('/api/metrics', options), api('/api/analysts', options)])
+          : [await apiAll('/api/incidents/my', options), null, []]
         if (active) setResult({ incidents, metrics, analysts })
       } catch (failure) {
         if (active && failure.name !== 'AbortError') setError(failure.message)

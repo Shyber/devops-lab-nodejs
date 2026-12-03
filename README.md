@@ -57,7 +57,7 @@ Ouvrir **http://127.0.0.1:3000/ui/**. Les liens directs vers les pages React son
 
 La première installation crée le premier administrateur uniquement depuis le poste local. Une base déjà initialisée conserve ses comptes. Utiliser un compte `USER` pour démontrer la création d’un incident : un administrateur ne contourne pas cette règle.
 
-Les erreurs réseau et HTTP sont affichées. Les formulaires conservent leurs saisies après un échec. La suppression met à jour la liste après confirmation du serveur. Le jeton est gardé dans le stockage de session de l’onglet ; l’API vérifie aussi son expiration, sa révocation et les droits actuels.
+Les erreurs réseau et HTTP sont affichées. Les formulaires conservent leurs saisies après un échec. La suppression met à jour la liste après confirmation du serveur. Le jeton reste uniquement en mémoire JavaScript ; une actualisation demande une nouvelle connexion ; l’API vérifie aussi son expiration, sa révocation et les droits actuels.
 
 ## Vérifier
 
@@ -78,6 +78,6 @@ Installer Chromium si nécessaire : `npx playwright install chromium`. Avec Chro
 
 Ordre : **Yuba → Olivia → Kandarp → Sid Ahmed**. La branche commune est `lab8/integration`. Les trois premiers lots sont intermédiaires : l’application complète est compilée et testée après le dernier lot. Chaque membre commit avec sa propre identité puis crée une PR vers cette branche. Les ZIP ne constituent pas une preuve de soumission GitHub.
 
-La PR finale vers `main` sera créée après les quatre contributions réelles et leurs contrôles. Voir [le guide d’intégration](docs/LAB8_INTEGRATION.md). Les documents des Labs précédents restent historiques.
+Les quatre contributions ont été fusionnées dans [la PR finale #35](https://github.com/Shyber/devops-lab-nodejs/pull/35), commit `e64ef4e002632bfb690cd755ecf6ef39c251863d`, avec [CI réussie](https://github.com/Shyber/devops-lab-nodejs/actions/runs/47136594580). Les correctifs d’audit ont leur propre branche/PR et leurs propres contrôles. Voir [l’architecture actuelle](docs/PROJECT_V1.md), [les preuves d’acceptation](docs/ACCEPTANCE.md) et [les validations humaines restantes](docs/HUMAN_VALIDATION.md). Les documents des Labs précédents restent historiques.
 
 PropTypes est optionnel dans le sujet. Cette réalisation JavaScript valide les entrées dans les formulaires et dans l’API ; elle ne prétend pas que React 19 exécute les anciens contrôles PropTypes.

@@ -41,7 +41,9 @@ export function AuthProvider ({ children }) {
   }, [])
   const refresh = useCallback(async () => {
     const current = await api('/api/auth/me')
-    setUser(current.user || current)
+    const account = current.user || current
+    setUser(account)
+    return account
   }, [])
   const value = useMemo(() => ({
     user, ready, login, logout, refresh, sessionMessage,

@@ -45,6 +45,23 @@ async function api (path, options = {}) {
     }
     throw new Error(data?.message || `The request could not be completed (${response.status}).`)
   }
+  // The preserved /app interface predates pagination. Aggregate its list reads
+  // explicitly so existing charts and queues do not silently stop at page one.
+  const url = new URL(path, window.location.origin)
+  const isIncidentList = ['/api/incidents', '/api/incidents/my'].includes(url.pathname)
+  if ((options.method || 'GET').toUpperCase() === 'GET' && isIncidentList && !url.searchParams.has('page') && Array.isArray(data)) {
+    const totalPages = Number(response.headers.get('X-Total-Pages'))
+    const pageSize = Number(response.headers.get('X-Page-Size'))
+    if (Number.isSafeInteger(totalPages) && totalPages > 1 && Number.isSafeInteger(pageSize) && pageSize > 0) {
+      const all = [...data]
+      url.searchParams.set('pageSize', String(pageSize))
+      for (let page = 2; page <= totalPages; page++) {
+        url.searchParams.set('page', String(page))
+        all.push(...await api(url.pathname + url.search, options))
+      }
+      return all
+    }
+  }
   return data
 }
 function button (label, callback, className = '') {

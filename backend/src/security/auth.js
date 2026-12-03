@@ -6,6 +6,7 @@ import { transact, guard, nextId } from '../data/db.js'
 import { check, text, id } from '../utils/validation.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import { demoMode } from '../config.js'
+import { assertFixtureDatabase } from '../data/fixtureSafety.js'
 
 const lifetime = 30 * 60
 const issuer = 'cirs-local'
@@ -21,6 +22,7 @@ async function signingSecret () {
 }
 /** Only explicit fixture initialisation calls this function. */
 export async function seedAccounts () {
+  assertFixtureDatabase()
   const passwordHash = await bcrypt.hash(process.env.CIRS_DEMO_PASSWORD || 'CampusDemo2026!', 10)
   const entries = [
     [1, 'Maya Chen', 'maya.chen@example.test', 'ANALYST', true],
@@ -36,6 +38,7 @@ export async function seedAccounts () {
   await Counter.updateOne({ _id: 'accounts' }, { $max: { seq: 102 } }, { upsert: true })
 }
 export async function resetAccounts () {
+  assertFixtureDatabase()
   await Session.deleteMany({})
   await Account.deleteMany({})
   await seedAccounts()

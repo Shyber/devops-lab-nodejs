@@ -1,5 +1,7 @@
 import { MongoClient } from 'mongodb'
 import { connection, models, Counter, Setting } from '../models/index.js'
+import { demoMode } from '../config.js'
+import { assertFixtureUri } from './fixtureSafety.js'
 export { connection }
 
 /** Native driver verification is separate from the awaited ODM connection. */
@@ -14,6 +16,7 @@ export async function verifyNativeConnection (uri) {
 export async function connectDatabase (uri = process.env.MONGO_URI || process.env.MONGODB_URI) {
   if (connection.readyState === 1) return connection
   if (!uri) throw new Error('Set MONGO_URI before starting CIRS')
+  if (demoMode) assertFixtureUri(uri)
   await verifyNativeConnection(uri)
   await connection.openUri(uri, { serverSelectionTimeoutMS: 10000, autoIndex: true })
   try {

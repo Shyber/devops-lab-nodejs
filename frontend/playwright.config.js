@@ -16,7 +16,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   reporter: [['list'], ['html', { outputFolder: 'playwright-report', open: 'never' }], ['json', { outputFile: 'test-results/results.json' }]],
   outputDir: 'test-results/artifacts',
-  use: { baseURL: `http://127.0.0.1:${frontendPort}/ui/`, trace: 'retain-on-failure', screenshot: 'only-on-failure', ...devices['Desktop Chrome'], ...(channel ? { channel } : {}) },
+  use: { baseURL: `http://127.0.0.1:${frontendPort}/ui/`, trace: 'retain-on-failure', screenshot: 'only-on-failure', ...devices['Desktop Chrome'], viewport: { width: 1366, height: 768 }, ...(channel ? { channel } : {}) },
   webServer: {
     command: 'node scripts/e2e-server.mjs',
     url: `http://127.0.0.1:${frontendPort}/api/setup/status`,
